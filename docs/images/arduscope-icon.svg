@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">ArduScope</title>
+  <rect width="512" height="512" rx="116" fill="#2563eb"/>
+  <g stroke="#ffffff" stroke-opacity="0.16" stroke-width="6">
+    <path d="M128 64V448M256 64V448M384 64V448"/>
+    <path d="M64 128H448M64 256H448M64 384H448"/>
+  </g>
+  <path d="M56 312H152L200 208L232 392L264 136L296 312H456"
+        fill="none" stroke="#ffffff" stroke-width="44"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

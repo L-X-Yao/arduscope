@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/arduscope-icon.svg" width="112" height="112" alt="ArduScope 图标">
+</p>
+
 # ArduScope
 
 [![CI](https://github.com/L-X-Yao/arduscope/actions/workflows/ci.yml/badge.svg)](https://github.com/L-X-Yao/arduscope/actions/workflows/ci.yml)

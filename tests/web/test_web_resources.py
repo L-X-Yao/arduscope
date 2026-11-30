@@ -5,8 +5,11 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import threading
 import time
+import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 import bottle
 import pytest
@@ -14,6 +17,7 @@ from webtest import TestApp
 
 import web_app
 from arduscope.lib.i18n import set_locale
+from tests._repo import REPO_ROOT
 from tests.binlog import flight_log
 
 
@@ -162,6 +166,42 @@ def test_index_page_checks_size_before_sending():
     page = web_app._build_index_html()
 
     assert f"const MAX_UPLOAD_BYTES = {web_app.MAX_UPLOAD_BYTES};" in page
+
+
+_SVG_NS = "{http://www.w3.org/2000/svg}"
+
+
+def _favicon_svg(page: str) -> ET.Element:
+    match = re.search(r'<link rel="icon" href="([^"]+)">', page)
+    assert match is not None
+    href = match.group(1)
+    assert href.startswith("data:image/svg+xml,")
+    return ET.fromstring(unquote(href.split(",", 1)[1]))
+
+
+@pytest.mark.fast
+def test_index_page_uses_the_project_icon_as_its_favicon():
+    """The tab icon is the project mark, not a generic chart glyph."""
+    page = web_app._build_index_html()
+    favicon = _favicon_svg(page)
+    icon = ET.parse(REPO_ROOT / "docs/images/arduscope-icon.svg").getroot()
+
+    assert favicon.get("viewBox") == icon.get("viewBox")
+    fav_rect = favicon.find(f"{_SVG_NS}rect")
+    src_rect = icon.find(f"{_SVG_NS}rect")
+    assert fav_rect is not None and src_rect is not None
+    for attr in ("width", "height", "rx"):
+        assert fav_rect.get(attr) == src_rect.get(attr)
+
+    # The favicon is the source's trace: the grid is dropped and the stroke
+    # is heavier, so the mark stays legible at 16 px.
+    fav_path = favicon.find(f"{_SVG_NS}path")
+    src_path = next(p for p in icon.iter(f"{_SVG_NS}path")
+                    if p.get("fill") == "none")
+    assert fav_path is not None
+    assert fav_path.get("d") == src_path.get("d")
+    assert favicon.find(f"{_SVG_NS}g") is None
+    assert "&#x1f4ca;" not in page
 
 
 class TestPendingCap:

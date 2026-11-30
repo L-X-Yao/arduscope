@@ -9,6 +9,10 @@ releases are not published.
 
 ## [Unreleased]
 
+### Changed
+- Both READMEs show the project icon, and the web interface uses the same
+  mark as its favicon.
+
 ### Fixed
 - The parse cache defaults to `.log_cache/` at the repository root again.
   Moving the packages under `src/` left it under `src/arduscope/`, so test

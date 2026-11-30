@@ -223,7 +223,9 @@ def build_index_html(max_upload_bytes: int, allow_settings: bool) -> str:
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ArduScope</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#x1f4ca;</text></svg>">
+<!-- Favicon: docs/images/arduscope-icon.svg without the grid, so the
+     trace stays legible at 16 px. -->
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='116' fill='%232563eb'/><path d='M56 312H152L200 208L232 392L264 136L296 312H456' fill='none' stroke='white' stroke-width='52' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <style>
 /* ---- Theme Variables ---- */
 :root{
