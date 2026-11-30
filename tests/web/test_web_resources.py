@@ -193,13 +193,17 @@ def test_index_page_uses_the_project_icon_as_its_favicon():
     for attr in ("width", "height", "rx"):
         assert fav_rect.get(attr) == src_rect.get(attr)
 
-    # The favicon is the source's trace: the grid is dropped and the stroke
-    # is heavier, so the mark stays legible at 16 px.
-    fav_path = favicon.find(f"{_SVG_NS}path")
-    src_path = next(p for p in icon.iter(f"{_SVG_NS}path")
-                    if p.get("fill") == "none")
-    assert fav_path is not None
-    assert fav_path.get("d") == src_path.get("d")
+    # The favicon carries the same mark: the trace, the marked anomaly and
+    # the parameter knob. Only the stroke is heavier, for 16 px.
+    fav_paths = [p.get("d") for p in favicon.iter(f"{_SVG_NS}path")]
+    src_paths = [p.get("d") for p in icon.iter(f"{_SVG_NS}path")
+                 if p.get("fill") == "none"]
+    assert fav_paths == src_paths
+    fav_knobs = [(c.get("cx"), c.get("cy"), c.get("r"))
+                 for c in favicon.iter(f"{_SVG_NS}circle")]
+    src_knobs = [(c.get("cx"), c.get("cy"), c.get("r"))
+                 for c in icon.iter(f"{_SVG_NS}circle")]
+    assert fav_knobs == src_knobs
     assert favicon.find(f"{_SVG_NS}g") is None
     assert "&#x1f4ca;" not in page
 

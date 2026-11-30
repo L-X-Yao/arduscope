@@ -10,8 +10,9 @@ releases are not published.
 ## [Unreleased]
 
 ### Changed
-- Both READMEs show the project icon, and the web interface uses the same
-  mark as its favicon.
+- Both READMEs show the project icon, a log trace whose marked anomaly
+  feeds a parameter slider, and the web interface uses the same mark as
+  its favicon.
 
 ### Fixed
 - The parse cache defaults to `.log_cache/` at the repository root again.

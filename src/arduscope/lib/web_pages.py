@@ -223,9 +223,9 @@ def build_index_html(max_upload_bytes: int, allow_settings: bool) -> str:
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ArduScope</title>
-<!-- Favicon: docs/images/arduscope-icon.svg without the grid, so the
-     trace stays legible at 16 px. -->
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='116' fill='%232563eb'/><path d='M56 312H152L200 208L232 392L264 136L296 312H456' fill='none' stroke='white' stroke-width='52' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<!-- Favicon: docs/images/arduscope-icon.svg with a heavier stroke, so the
+     mark stays legible at 16 px. -->
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='116' fill='%232563eb'/><path d='M56 320H128L168 208L208 320H456' fill='none' stroke='white' stroke-width='52' stroke-linecap='round' stroke-linejoin='round'/><path d='M128 320L168 208L208 320' fill='none' stroke='%23f0ad4e' stroke-width='52' stroke-linecap='round' stroke-linejoin='round'/><circle cx='368' cy='320' r='64' fill='white'/><circle cx='368' cy='320' r='32' fill='%232563eb'/></svg>">
 <style>
 /* ---- Theme Variables ---- */
 :root{
