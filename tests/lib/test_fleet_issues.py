@@ -93,6 +93,15 @@ def test_a_serial_filters_before_aggregation():
     assert out[0]["last_date"] == "2026-01-02"
 
 
+def test_normal_critical_breaks_a_tie_after_warning():
+    rows = [
+        _row({"a": "critical"}, judgment="normal"),
+        _row({"b": "critical"}, judgment="issue"),
+    ]
+    order = [e["analyzer"] for e in fleet_issues.summarize(rows)]
+    assert order == ["a", "b"]
+
+
 def test_order_is_critical_then_warning_then_name():
     rows = [
         _row({"b": "warning", "a": "critical", "c": "critical",
@@ -131,6 +140,7 @@ def test_cli_issues_prints_the_board(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert t("fleet.issues_title") in out
     assert "vibration" in out and "battery" in out
+    assert t("fleet.issues_note") in out
 
 
 def test_cli_issues_filters_to_one_airframe(tmp_path, monkeypatch, capsys):

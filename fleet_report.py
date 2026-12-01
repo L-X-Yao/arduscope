@@ -75,6 +75,7 @@ def _print_issues(db_path: str, serial: str | None) -> None:
               f"{e['normal_critical']:>18} {e['flights']:>7}  "
               f"{e['first_date'] or '-':16} "
               f"{e['last_date'] or '-'}")
+    print(t("fleet.issues_note"))
 
 
 def _render_html(rows, serial: str, out_path: str) -> None:

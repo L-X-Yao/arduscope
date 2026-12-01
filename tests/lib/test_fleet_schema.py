@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 import pytest
@@ -97,6 +98,22 @@ def test_a_v1_judgment_round_trips_after_upgrade(tmp_path):
     assert fleet_history.set_judgment(str(db), "s", flight_id, "normal")
     rows = fleet_history.query_history(str(db), "s")
     assert rows[0]["judgment"] == "normal"
+
+    conn = sqlite3.connect(db)
+    try:
+        judged_at = conn.execute(
+            "SELECT judged_at FROM flights").fetchone()[0]
+    finally:
+        conn.close()
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", judged_at)
+
+    assert fleet_history.set_judgment(str(db), "s", flight_id, "")
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute(
+            "SELECT judgment, judged_at FROM flights").fetchone() == ("", "")
+    finally:
+        conn.close()
 
 
 @pytest.mark.parametrize("open_db", [
