@@ -268,9 +268,9 @@ them readable, on the current gate baseline.
   explain the result; the card says so.
 - **It needs a previous archived flight with stored suggestions.** Flights
   archived before this feature have no suggestion snapshot, so the first
-  new flight after them has no card. The archive also skips a log with an
-  unknown hardware serial, and a log without parameter records cannot show
-  whether a value was applied.
+  new flight after them has no card. A log with an unknown hardware serial
+  is still archived under `unknown`, but it gets no follow-up card, and a
+  log without parameter records cannot show whether a value was applied.
 - **The match tolerance is fixed.** Numbers count as applied within 1%
   relative or 0.001 absolute; strings compare exactly. A parameter rounded
   outside that reads as not applied, and the status comparison is a rank

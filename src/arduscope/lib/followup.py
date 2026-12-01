@@ -18,8 +18,11 @@ from arduscope.lib.results import AnalysisResult
 
 _STATUS_RANK = {"good": 0, "info": 1, "warning": 2, "critical": 3}
 
-# The archive's fallback identity for a log with no hardware serial.
-_UNKNOWN_SERIAL = "unknown"
+
+def _unknown_serial(serial: str) -> bool:
+    # Imported here: fleet_history imports this module at load time.
+    from arduscope.lib.fleet_history import UNKNOWN_SERIAL
+    return serial == UNKNOWN_SERIAL
 
 
 def _fmt(value: Any) -> str:
@@ -40,8 +43,6 @@ def _applied(actual: Any, suggested: Any) -> bool | None:
     """
     if actual is None or suggested is None:
         return None
-    if isinstance(actual, str) or isinstance(suggested, str):
-        return str(actual) == str(suggested)
     try:
         return math.isclose(float(actual), float(suggested),
                             rel_tol=1e-2, abs_tol=1e-3)
@@ -52,10 +53,10 @@ def _applied(actual: Any, suggested: Any) -> bool | None:
 def _verdict(applied: bool | None, before: Any, after: Any) -> str:
     if applied is None:
         return "cannot_judge"
-    if not applied:
-        return "not_applied"
     if before not in _STATUS_RANK or after not in _STATUS_RANK:
         return "cannot_judge"
+    if not applied:
+        return "not_applied"
     if _STATUS_RANK[after] < _STATUS_RANK[before]:
         return "improved"
     if _STATUS_RANK[after] > _STATUS_RANK[before]:
@@ -75,7 +76,7 @@ def build_followup_result(rows: list[dict], serial: str,
 
     `rows` is oldest first, as returned by fleet_history.query_history.
     """
-    if not rows or not current_sha1 or serial == _UNKNOWN_SERIAL:
+    if not rows or not current_sha1 or _unknown_serial(serial):
         return None
     index = next((i for i, row in enumerate(rows)
                   if row.get("log_sha1") == current_sha1), None)

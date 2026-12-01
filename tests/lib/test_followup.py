@@ -36,6 +36,9 @@ def test_applied_and_improved():
     curr = _row("curr", "b.BIN", {"notch_tuning": "good"})
     card = _build(prev, curr, {"INS_HNTCH_FREQ": 120.0})
     assert card.title == t("followup.title")
+    assert card.status == "info"
+    assert card.action_level == "ok"
+    assert card.param_suggestions == []
     assert t("followup.verdict_improved") in card.details[0]
     assert "a.BIN" in card.summary
     assert card.details[-1] == t("followup.caveat")
@@ -82,6 +85,22 @@ def test_missing_status_cannot_be_judged():
     assert t("followup.verdict_cannot_judge") in card.details[0]
 
 
+def test_missing_status_with_an_unapplied_value_cannot_be_judged():
+    prev = _row("prev", "a.BIN", {"notch_tuning": "critical"},
+                [_suggestion()])
+    curr = _row("curr", "b.BIN", {})
+    card = _build(prev, curr, {"INS_HNTCH_FREQ": 81.0})
+    assert t("followup.verdict_cannot_judge") in card.details[0]
+
+
+def test_info_is_better_than_critical():
+    prev = _row("prev", "a.BIN", {"notch_tuning": "critical"},
+                [_suggestion()])
+    curr = _row("curr", "b.BIN", {"notch_tuning": "info"})
+    card = _build(prev, curr, {"INS_HNTCH_FREQ": 120.0})
+    assert t("followup.verdict_improved") in card.details[0]
+
+
 def test_a_string_value_compares_exactly():
     prev = _row("prev", "a.BIN", {"log_health": "warning"},
                 [_suggestion(param="LOG_BITMASK", suggested="default",
@@ -89,6 +108,36 @@ def test_a_string_value_compares_exactly():
     curr = _row("curr", "b.BIN", {"log_health": "good"})
     card = _build(prev, curr, {"LOG_BITMASK": "default"})
     assert t("followup.verdict_improved") in card.details[0]
+
+
+def test_a_numeric_string_compares_as_a_number():
+    prev = _row("prev", "a.BIN", {"log_health": "warning"},
+                [_suggestion(param="X", suggested="7", analyzer="log_health")])
+    curr = _row("curr", "b.BIN", {"log_health": "good"})
+    assert t("followup.verdict_improved") in _build(
+        prev, curr, {"X": 7.0}).details[0]
+
+
+def test_absolute_tolerance_near_zero():
+    prev = _row("prev", "a.BIN", {"notch_tuning": "critical"},
+                [_suggestion(suggested=0)])
+    curr = _row("curr", "b.BIN", {"notch_tuning": "good"})
+    assert t("followup.verdict_improved") in _build(
+        prev, curr, {"INS_HNTCH_FREQ": 0.0009}).details[0]
+    assert t("followup.verdict_improved") in _build(
+        prev, curr, {"INS_HNTCH_FREQ": 0.001}).details[0]
+    assert t("followup.verdict_not_applied") in _build(
+        prev, curr, {"INS_HNTCH_FREQ": 0.0011}).details[0]
+
+
+def test_relative_tolerance_boundary():
+    prev = _row("prev", "a.BIN", {"notch_tuning": "critical"},
+                [_suggestion(suggested=100)])
+    curr = _row("curr", "b.BIN", {"notch_tuning": "good"})
+    assert t("followup.verdict_improved") in _build(
+        prev, curr, {"INS_HNTCH_FREQ": 101}).details[0]
+    assert t("followup.verdict_not_applied") in _build(
+        prev, curr, {"INS_HNTCH_FREQ": 101.1}).details[0]
 
 
 def test_numeric_tolerance_is_one_percent():

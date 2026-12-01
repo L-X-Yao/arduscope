@@ -5,6 +5,7 @@ Fast tests for the fleet history archive (lib/fleet_history.py).
 from __future__ import annotations
 
 import datetime
+import json
 import sqlite3
 import sys
 from types import SimpleNamespace
@@ -112,6 +113,48 @@ class TestExtraction:
         assert metrics["suggestions"] == [{
             "analyzer": "notch_tuning", "param": "INS_HNTCH_FREQ",
             "current": 80, "suggested": 120}]
+
+    def test_non_finite_suggestion_values_are_json_safe(self):
+        result = AnalysisResult(
+            title="Notch", status="warning", registry_key="notch_tuning",
+            param_suggestions=[ParamSuggestion(
+                param="X_TEST_PARAM", current=float("nan"),
+                suggested=float("inf"), reason="peak")])
+        pipeline = _pipeline(_reader())
+        pipeline.results = [result]
+        metrics = fleet_history.extract_metrics(pipeline)
+        assert metrics["suggestions"][0]["current"] is None
+        assert metrics["suggestions"][0]["suggested"] is None
+        json.dumps(metrics, allow_nan=False)
+
+    def test_reanalysis_at_the_window_edge_keeps_the_previous_flight(
+            self, tmp_path):
+        db = str(tmp_path / "fleet.db")
+        logs = []
+        for i in range(22):
+            reader = _reader()
+            reader.params["INS_HNTCH_FREQ"] = 100.0 + i
+            pipeline = _pipeline(reader)
+            suggestions = ([ParamSuggestion(
+                param="INS_HNTCH_FREQ", current=80, suggested=120,
+                reason="peak")] if i == 1 else [])
+            pipeline.results = [AnalysisResult(
+                title=f"A{i}",
+                status="critical" if i == 1 else "good",
+                registry_key="notch_tuning",
+                param_suggestions=suggestions)]
+            log = _logfile(tmp_path, f"f{i}.BIN", f"flight-{i}".encode())
+            logs.append(log)
+            fleet_history.archive_cards(db, pipeline, log)
+
+        reader = _reader()
+        reader.params["INS_HNTCH_FREQ"] = 120.0
+        pipeline = _pipeline(reader)
+        pipeline.results = [AnalysisResult(
+            title="Notch", status="good", registry_key="notch_tuning")]
+        _, n, cards = fleet_history.archive_cards(db, pipeline, logs[2])
+        assert n == 22
+        assert any(card.title == t("followup.title") for card in cards)
 
     def test_archive_cards_add_a_followup_card(self, tmp_path):
         first = _pipeline(_reader())

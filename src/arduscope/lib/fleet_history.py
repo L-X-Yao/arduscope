@@ -27,6 +27,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import time
@@ -67,13 +68,16 @@ def _safe(v) -> float | None:
 
 
 def _scalar(v):
-    """A ParamSuggestion value as a JSON scalar."""
-    if isinstance(v, (str, int, float)):
+    """A ParamSuggestion value as a strict-JSON scalar."""
+    if v is None or isinstance(v, str):
+        return v
+    if isinstance(v, int):
         return v
     try:
-        return float(v)
+        value = float(v)
     except (TypeError, ValueError):
         return str(v)
+    return value if math.isfinite(value) else None
 
 
 def extract_metrics(pipeline_result) -> dict:
@@ -379,9 +383,12 @@ def archive_cards(db_path: str, pipeline_result, log_path: str,
                        log_name=log_name)
     rows = query_history(db_path, serial, limit=20)
     sha1 = _file_sha1(log_path)
-    follow_rows = rows
-    if not any(r.get("log_sha1") == sha1 for r in rows):
-        follow_rows = query_history(db_path, serial, limit=None)
+    index = next((i for i, row in enumerate(rows)
+                  if row.get("log_sha1") == sha1), None)
+    # Widen when the current row is missing from the window or sits at its
+    # oldest edge: in both cases its predecessor is outside the 20 rows.
+    follow_rows = (rows if index not in (None, 0)
+                   else query_history(db_path, serial, limit=None))
     cards = []
     history = build_history_result(rows, serial)
     if history is not None:
