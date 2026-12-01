@@ -123,6 +123,23 @@ def test_a_v1_judgment_round_trips_after_upgrade(tmp_path):
 
 
 @pytest.mark.fast
+def test_connect_retries_a_locked_open(tmp_path, monkeypatch):
+    calls = []
+    real = fleet_history._open_and_migrate
+
+    def flaky(path):
+        calls.append(1)
+        if len(calls) < 3:
+            raise sqlite3.OperationalError("database is locked")
+        return real(path)
+
+    monkeypatch.setattr(fleet_history, "_open_and_migrate", flaky)
+    conn = fleet_history._connect(str(tmp_path / "fleet.db"))
+    conn.close()
+    assert len(calls) == 3
+
+
+@pytest.mark.fast
 def test_concurrent_first_writers_upgrade_once(tmp_path):
     """Eight web writers opening one legacy archive at the same time."""
     for trial in range(3):

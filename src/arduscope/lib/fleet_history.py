@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 from datetime import datetime, timezone
 
 import numpy as np
@@ -201,8 +202,7 @@ def _apply_schema(conn: sqlite3.Connection) -> None:
             conn.execute(statement)
 
 
-def _connect(db_path: str) -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+def _open_and_migrate(db_path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, timeout=10.0)
     try:
         conn.execute("PRAGMA busy_timeout=10000")
@@ -239,9 +239,28 @@ def _connect(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+def _connect(db_path: str) -> sqlite3.Connection:
+    """Open the archive, retrying a lock the OS did not queue.
+
+    Windows returns SQLITE_BUSY immediately from `PRAGMA journal_mode`
+    under concurrent opens more often than Linux does, so a bounded
+    retry (not just busy_timeout) is needed for the first v2 upgrade.
+    """
+    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+    attempts = 12
+    for attempt in range(attempts):
+        try:
+            return _open_and_migrate(db_path)
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt == attempts - 1:
+                raise
+            time.sleep(0.1 * (attempt + 1))
+
+
 def _read_conn(db_path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, timeout=10.0)
     try:
+        conn.execute("PRAGMA busy_timeout=10000")
         _check_version(conn)
     except Exception:
         conn.close()
