@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 made in a private repository: their entries are kept here, and their tags and
 releases are not published.
 
-## [Unreleased]
+## [0.14.6] - 2026-12-01
 
 ### Changed
 - Both READMEs show the project icon, a log trace whose marked anomaly
