@@ -190,25 +190,49 @@ def _has_judgment(conn: sqlite3.Connection) -> bool:
         row[1] for row in conn.execute("PRAGMA table_info(flights)")}
 
 
+def _apply_schema(conn: sqlite3.Connection) -> None:
+    """Run the CREATE statements without executescript's implicit commit.
+
+    executescript() commits before it runs, which would release the
+    migration lock; this keeps the whole upgrade in one transaction.
+    """
+    for statement in _SCHEMA.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+
+
 def _connect(db_path: str) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=10.0)
     try:
+        conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("PRAGMA journal_mode=WAL")
         version = _check_version(conn)
         if version < SCHEMA_VERSION:
-            conn.executescript(_SCHEMA)
-            cols = {row[1] for row in
-                    conn.execute("PRAGMA table_info(flights)")}
-            if "judgment" not in cols:
-                conn.execute(
-                    "ALTER TABLE flights ADD COLUMN judgment TEXT"
-                    " NOT NULL DEFAULT ''")
-            if "judged_at" not in cols:
-                conn.execute(
-                    "ALTER TABLE flights ADD COLUMN judged_at TEXT"
-                    " NOT NULL DEFAULT ''")
-            conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            # Two web writers can open an old archive at the same time.
+            # Take the write lock, then re-read the version: the first
+            # writer upgrades, the second sees v2 and does nothing.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                version = _check_version(conn)
+                if version < SCHEMA_VERSION:
+                    _apply_schema(conn)
+                    cols = {row[1] for row in
+                            conn.execute("PRAGMA table_info(flights)")}
+                    if "judgment" not in cols:
+                        conn.execute(
+                            "ALTER TABLE flights ADD COLUMN judgment TEXT"
+                            " NOT NULL DEFAULT ''")
+                    if "judged_at" not in cols:
+                        conn.execute(
+                            "ALTER TABLE flights ADD COLUMN judged_at TEXT"
+                            " NOT NULL DEFAULT ''")
+                    conn.execute(
+                        f"PRAGMA user_version={SCHEMA_VERSION}")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
     except Exception:
         conn.close()
         raise
@@ -457,6 +481,9 @@ def set_judgment(db_path: str, serial: str, flight_id: int,
     """
     if value not in JUDGMENTS:
         raise ValueError(f"unknown judgment {value!r}")
+    flight_id = int(flight_id)
+    if not 0 < flight_id <= 2 ** 63 - 1:
+        raise ValueError(f"flight id out of range: {flight_id!r}")
     conn = _connect(db_path)
     try:
         with conn:
@@ -465,7 +492,7 @@ def set_judgment(db_path: str, serial: str, flight_id: int,
                 " WHERE id=? AND serial=?",
                 (value,
                  "" if value == "" else _utc_now(),
-                 int(flight_id), serial))
+                 flight_id, serial))
         return cur.rowcount > 0
     finally:
         conn.close()

@@ -84,7 +84,8 @@ web 上传与 batch_report 走同一 hook；失败（db 锁/坏日志）只警�
 ## 6. 边界
 
 - 纯本地文件，不上云；db 不进 git。
-- 多进程并发写：sqlite WAL 模式 + 重试，web 线程池场景够用。
+- 多进程并发写：sqlite WAL 模式 + `busy_timeout`；首次 v2 迁移在
+  `BEGIN IMMEDIATE` 内复查版本，多个 web 写者只会升级一次。
 - 测试：SyntheticReader 不落库（无 serial→unknown 且测试默认关闭
   record）；用 tmp_path db 做单元测试。
 
@@ -93,7 +94,8 @@ web 上传与 batch_report 走同一 hook；失败（db 锁/坏日志）只警�
 - schema v2：`flights` 增加 `judgment`（`normal`/`issue`/空）与 `judged_at`。
   v0/v1 档案就地加列，行不丢；v1 只读打开时把判定当空值，不因缺列失败；
   比 v2 新的档案仍拒绝。首次在真实档案上升级前先备份 `fleet.db`（含
-  SHA-256 记录），升级只加列，不改旧值。
+  SHA-256 记录），升级只加列，不改旧值。迁移在 `BEGIN IMMEDIATE` 内
+  复查版本后执行，多个并发写者只升级一次。
 - 复发榜只聚合 `metrics_json.statuses`，不重跑分析器：按分析器统计
   warning/critical 架次、总架次、首末日期，以及“判为正常的架次上仍有
   critical”的 `normal_critical`。页面注明状态由归档时的 ArduScope 版本计算。

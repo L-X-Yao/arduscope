@@ -909,6 +909,8 @@ def fleet_set_judgment(key):
     try:
         flight_id = int(request.forms.getunicode('flight_id') or '')
     except ValueError:
+        flight_id = 0
+    if not 0 < flight_id <= 2 ** 63 - 1:
         response.status = 400
         msg = html.escape(t("fleet.judge_bad_flight"))
         return _build_fleet_shell(

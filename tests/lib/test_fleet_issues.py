@@ -102,6 +102,12 @@ def test_normal_critical_breaks_a_tie_after_warning():
     assert order == ["a", "b"]
 
 
+def test_name_breaks_a_full_tie():
+    rows = [_row({"b": "critical"}), _row({"a": "critical"})]
+    order = [e["analyzer"] for e in fleet_issues.summarize(rows)]
+    assert order == ["a", "b"]
+
+
 def test_order_is_critical_then_warning_then_name():
     rows = [
         _row({"b": "warning", "a": "critical", "c": "critical",
@@ -157,3 +163,9 @@ def test_a_bad_judgment_value_is_rejected(tmp_path):
     db = _cli_db(tmp_path)
     with pytest.raises(ValueError):
         fleet_history.set_judgment(db, "s1", 1, "good")
+
+
+def test_an_oversized_flight_id_is_rejected(tmp_path):
+    db = _cli_db(tmp_path)
+    with pytest.raises(ValueError):
+        fleet_history.set_judgment(db, "s1", 2 ** 63, "normal")

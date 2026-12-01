@@ -4,42 +4,15 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 
 import pytest
 
 from arduscope.lib import fleet_history
 
-
-def _v0_db(path):
-    conn = sqlite3.connect(path)
-    conn.executescript(fleet_history._SCHEMA)
-    conn.execute("PRAGMA user_version=0")
-    conn.execute(
-        "INSERT INTO airframes(serial, board) VALUES('s', 'board')")
-    conn.execute(
-        "INSERT INTO flights(serial, log_sha1, health_score) "
-        "VALUES('s', 'sha', 88)")
-    conn.commit()
-    conn.close()
-
-
-@pytest.mark.fast
-def test_a_version_zero_database_upgrades_in_place(tmp_path):
-    db = tmp_path / "fleet.db"
-    _v0_db(db)
-
-    conn = fleet_history._connect(str(db))
-    try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
-        assert conn.execute("SELECT health_score FROM flights").fetchone()[0] == 88
-        columns = {row[1] for row in
-                   conn.execute("PRAGMA table_info(flights)")}
-        assert {"judgment", "judged_at"} <= columns
-    finally:
-        conn.close()
-
-
-_V1_SCHEMA = """
+# The schema as it existed before v2, so a v0/v1 fixture really lacks the
+# judgment columns. Do not build it from fleet_history._SCHEMA.
+_LEGACY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS airframes (
     serial TEXT PRIMARY KEY, alias TEXT DEFAULT '', board TEXT DEFAULT '',
     first_seen TEXT DEFAULT '', last_seen TEXT DEFAULT ''
@@ -58,17 +31,48 @@ CREATE INDEX IF NOT EXISTS idx_flights_serial
 """
 
 
-def _v1_db(path):
+def _legacy_db(path, version):
     conn = sqlite3.connect(path)
-    conn.executescript(_V1_SCHEMA)
-    conn.execute("PRAGMA user_version=1")
+    conn.executescript(_LEGACY_SCHEMA)
+    conn.execute(f"PRAGMA user_version={version}")
     conn.execute(
-        "INSERT INTO airframes(serial, board) VALUES('s', 'board')")
+        "INSERT INTO airframes(serial, alias, board)"
+        " VALUES('s', 'alias0', 'board')")
     conn.execute(
-        "INSERT INTO flights(serial, log_sha1, health_score, metrics_json)"
-        " VALUES('s', 'sha', 88, '{\"statuses\": {\"vibration\": \"critical\"}}')")
+        "INSERT INTO flights(serial, log_sha1, log_name, health_score,"
+        " metrics_json) VALUES('s', 'sha', 'a.BIN', 88, ?)",
+        ('{"statuses": {"vibration": "critical"}}',))
     conn.commit()
     conn.close()
+
+
+def _v0_db(path):
+    _legacy_db(path, 0)
+
+
+def _v1_db(path):
+    _legacy_db(path, 1)
+
+
+@pytest.mark.fast
+def test_a_version_zero_database_upgrades_in_place(tmp_path):
+    db = tmp_path / "fleet.db"
+    _v0_db(db)
+
+    conn = fleet_history._connect(str(db))
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute(
+            "SELECT health_score, judgment, judged_at FROM flights"
+        ).fetchone() == (88, "", "")
+        columns = {row[1] for row in
+                   conn.execute("PRAGMA table_info(flights)")}
+        assert {"judgment", "judged_at"} <= columns
+        assert conn.execute(
+            "SELECT a.alias, f.log_name FROM flights f"
+            " JOIN airframes a USING(serial)").fetchone() == ("alias0", "a.BIN")
+    finally:
+        conn.close()
 
 
 @pytest.mark.fast
@@ -79,6 +83,8 @@ def test_a_v1_database_gains_judgment_columns_and_keeps_rows(tmp_path):
     # A reader must not fail before a writer upgrades the file.
     rows = fleet_history.query_history(str(db), "s")
     assert rows[0]["judgment"] == ""
+    all_rows = fleet_history.query_all_flights(str(db))
+    assert all_rows[0]["judgment"] == ""
 
     conn = fleet_history._connect(str(db))
     try:
@@ -114,6 +120,41 @@ def test_a_v1_judgment_round_trips_after_upgrade(tmp_path):
             "SELECT judgment, judged_at FROM flights").fetchone() == ("", "")
     finally:
         conn.close()
+
+
+@pytest.mark.fast
+def test_concurrent_first_writers_upgrade_once(tmp_path):
+    """Eight web writers opening one legacy archive at the same time."""
+    for trial in range(3):
+        db = tmp_path / f"fleet-{trial}.db"
+        _v1_db(db)
+        barrier = threading.Barrier(8)
+        errors = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=5)
+                conn = fleet_history._connect(str(db))
+                conn.close()
+            except Exception as exc:  # noqa: BLE001 - reported below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+        assert not any(thread.is_alive() for thread in threads)
+        assert not errors, errors
+
+        conn = sqlite3.connect(db)
+        try:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+            columns = {row[1] for row in
+                       conn.execute("PRAGMA table_info(flights)")}
+            assert {"judgment", "judged_at"} <= columns
+        finally:
+            conn.close()
 
 
 @pytest.mark.parametrize("open_db", [

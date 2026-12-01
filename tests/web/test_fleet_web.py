@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sqlite3
 from urllib.parse import urlencode
 
@@ -245,8 +246,10 @@ class TestRecurringFindings:
         assert rows[0]["judgment"] == "normal"
         page = wa.fleet_detail(SERIAL)
         assert t("fleet.issues_th_normal_critical") in page
-        # vibration carries the one normal-marked critical
-        assert "vibration" in page
+        # vibration: 1 critical, 0 warning, 1 of them on the normal flight
+        assert re.search(
+            r'<td><code>vibration</code></td><td>1</td><td>0</td>'
+            r'<td>1</td>', page)
 
     def test_judgment_can_be_cleared(self, report_dir):
         db = _populate(report_dir, n_a=1, n_b=0)
@@ -257,6 +260,16 @@ class TestRecurringFindings:
                    {"flight_id": str(fid), "value": ""})
         with pytest.raises(bottle.HTTPResponse):
             wa.fleet_set_judgment(SERIAL)
+        assert fleet_history.query_history(db, SERIAL)[0]["judgment"] == ""
+
+    @pytest.mark.parametrize("bad", ["", "abc", str(2 ** 63)])
+    def test_bad_flight_ids_are_rejected(self, report_dir, bad):
+        db = _populate(report_dir, n_a=1, n_b=0)
+        _bind_post(f"/fleet/{SERIAL}/judge",
+                   {"flight_id": bad, "value": "normal"})
+        page = wa.fleet_set_judgment(SERIAL)
+        assert bottle.response.status_code == 400
+        assert t("fleet.judge_bad_flight") in page
         assert fleet_history.query_history(db, SERIAL)[0]["judgment"] == ""
 
     def test_a_missing_value_is_rejected_not_treated_as_clear(
