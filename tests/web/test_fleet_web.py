@@ -10,6 +10,8 @@ same pattern as the upload test in test_edge_cases.py.
 from __future__ import annotations
 
 import io
+import json
+import sqlite3
 from urllib.parse import urlencode
 
 import bottle
@@ -39,6 +41,16 @@ def report_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(wa, "REPORT_DIR", str(tmp_path))
     bottle.response.bind()
     return tmp_path
+
+
+def _set_statuses(db, log_name, statuses):
+    """Replace one archived flight's status snapshot for a test."""
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE flights SET metrics_json=? WHERE log_name=?",
+        (json.dumps({"statuses": statuses}), log_name))
+    conn.commit()
+    conn.close()
 
 
 def _populate(tmp_path, n_a=2, n_b=1):
@@ -191,3 +203,89 @@ class TestAliasConflict:
         assert bottle.response.status_code == 409
         assert t("fleet.alias_taken", alias="3号机", serial=SERIAL) in page
         assert fleet_history.resolve_serial(db, "3号机") == SERIAL
+
+
+class TestRecurringFindings:
+    def test_fleet_page_shows_the_board(self, report_dir):
+        db = _populate(report_dir, n_a=2)
+        _set_statuses(db, "a0.BIN", {"vibration": "critical",
+                                     "battery": "warning"})
+        _set_statuses(db, "a1.BIN", {"vibration": "warning"})
+        page = wa.fleet_page()
+        assert t("fleet.issues_title") in page
+        assert "vibration" in page and "battery" in page
+        assert t("fleet.issues_th_normal_critical") in page
+        assert t("fleet.issues_note") in page
+
+    def test_detail_page_shows_the_board_and_judgment_control(self, report_dir):
+        db = _populate(report_dir, n_a=1, n_b=0)
+        _set_statuses(db, "a0.BIN", {"vibration": "critical"})
+        page = wa.fleet_detail(SERIAL)
+        assert t("fleet.issues_title") in page
+        assert "vibration" in page
+        assert f'action="/fleet/{SERIAL}/judge"' in page
+        assert 'name="flight_id"' in page
+        assert t("fleet.judge_normal") in page
+        assert t("fleet.judge_issue") in page
+
+    def test_judgment_round_trips_and_counts_as_normal_critical(
+            self, report_dir):
+        db = _populate(report_dir, n_a=1, n_b=0)
+        _set_statuses(db, "a0.BIN", {"vibration": "critical"})
+        fid = fleet_history.query_history(db, SERIAL)[0]["id"]
+
+        _bind_post(f"/fleet/{SERIAL}/judge",
+                   {"flight_id": str(fid), "value": "normal"})
+        with pytest.raises(bottle.HTTPResponse) as exc:
+            wa.fleet_set_judgment(SERIAL)
+        assert exc.value.status_code in (302, 303)
+        assert exc.value.headers["Location"].endswith(f"/fleet/{SERIAL}")
+
+        rows = fleet_history.query_history(db, SERIAL)
+        assert rows[0]["judgment"] == "normal"
+        page = wa.fleet_detail(SERIAL)
+        assert t("fleet.issues_th_normal_critical") in page
+        # vibration carries the one normal-marked critical
+        assert "vibration" in page
+
+    def test_judgment_can_be_cleared(self, report_dir):
+        db = _populate(report_dir, n_a=1, n_b=0)
+        fid = fleet_history.query_history(db, SERIAL)[0]["id"]
+        fleet_history.set_judgment(db, SERIAL, fid, "issue")
+
+        _bind_post(f"/fleet/{SERIAL}/judge",
+                   {"flight_id": str(fid), "value": ""})
+        with pytest.raises(bottle.HTTPResponse):
+            wa.fleet_set_judgment(SERIAL)
+        assert fleet_history.query_history(db, SERIAL)[0]["judgment"] == ""
+
+    def test_a_missing_value_is_rejected_not_treated_as_clear(
+            self, report_dir):
+        db = _populate(report_dir, n_a=1, n_b=0)
+        fid = fleet_history.query_history(db, SERIAL)[0]["id"]
+        fleet_history.set_judgment(db, SERIAL, fid, "normal")
+        _bind_post(f"/fleet/{SERIAL}/judge", {"flight_id": str(fid)})
+        page = wa.fleet_set_judgment(SERIAL)
+        assert bottle.response.status_code == 400
+        assert t("fleet.judge_bad_value") in page
+        assert fleet_history.query_history(db, SERIAL)[0]["judgment"] == "normal"
+
+    def test_unknown_value_is_rejected(self, report_dir):
+        db = _populate(report_dir, n_a=1, n_b=0)
+        fid = fleet_history.query_history(db, SERIAL)[0]["id"]
+        _bind_post(f"/fleet/{SERIAL}/judge",
+                   {"flight_id": str(fid), "value": "good"})
+        page = wa.fleet_set_judgment(SERIAL)
+        assert bottle.response.status_code == 400
+        assert t("fleet.judge_bad_value") in page
+        assert fleet_history.query_history(db, SERIAL)[0]["judgment"] == ""
+
+    def test_a_foreign_flight_id_is_not_judged(self, report_dir):
+        db = _populate(report_dir, n_a=1, n_b=1)
+        foreign = fleet_history.query_history(db, SERIAL_B)[0]["id"]
+        _bind_post(f"/fleet/{SERIAL}/judge",
+                   {"flight_id": str(foreign), "value": "normal"})
+        page = wa.fleet_set_judgment(SERIAL)
+        assert bottle.response.status_code == 404
+        assert t("fleet.judge_unknown_flight") in page
+        assert fleet_history.query_history(db, SERIAL_B)[0]["judgment"] == ""

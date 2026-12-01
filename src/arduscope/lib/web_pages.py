@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import html
 import json
+from urllib.parse import quote
 
-from arduscope.lib import fleet_history
+from arduscope.lib import fleet_history, fleet_issues
 from arduscope.agent import config as agent_config
 from arduscope.lib.i18n import get_locale, t
 from arduscope.lib.theme import COLORS, FONT_STACK_CSS_COMPACT
@@ -1119,6 +1120,12 @@ background:var(--card-bg);color:var(--text)}}
 .alias-form button{{padding:6px 14px;font-size:13px;border:none;
 border-radius:4px;background:{_ACCENT};color:#fff;cursor:pointer}}
 .alias-form button:hover{{background:#66b1ff}}
+.judge-form{{display:inline-flex;gap:4px;align-items:center}}
+.judge-form select,.judge-form button{{font-size:12px;padding:3px 6px;
+border:1px solid var(--border);border-radius:4px;background:var(--card-bg);
+color:var(--text)}}
+.judge-form button{{background:{_ACCENT};color:#fff;border:none;
+cursor:pointer}}
 </style>
 </head>
 <body>
@@ -1133,6 +1140,58 @@ else if(window.matchMedia&&window.matchMedia(
 <a href="{back_href}">{html.escape(back)}</a></header>
 <div class="main">{body}</div>
 </body></html>"""
+
+
+def _issues_html(issues: list[dict]) -> str:
+    """Recurring-findings card shared by the fleet and airframe pages."""
+    if not issues:
+        return (f'<div class="card"><p class="empty">'
+                f'{t("fleet.issues_empty")}</p></div>')
+    rows = []
+    for e in issues:
+        rows.append(
+            '<tr>'
+            f'<td><code>{html.escape(e["analyzer"])}</code></td>'
+            f'<td>{e["critical"]}</td>'
+            f'<td>{e["warning"]}</td>'
+            f'<td>{e["normal_critical"]}</td>'
+            f'<td>{e["flights"]}</td>'
+            f'<td>{html.escape(e["first_date"]) or "-"}</td>'
+            f'<td>{html.escape(e["last_date"]) or "-"}</td>'
+            '</tr>')
+    return (
+        '<div class="card">'
+        f'<p class="meta"><strong>{t("fleet.issues_title")}</strong></p>'
+        '<table><thead><tr>'
+        f'<th>{t("fleet.issues_th_analyzer")}</th>'
+        f'<th>{t("fleet.issues_th_critical")}</th>'
+        f'<th>{t("fleet.issues_th_warning")}</th>'
+        f'<th>{t("fleet.issues_th_normal_critical")}</th>'
+        f'<th>{t("fleet.issues_th_flights")}</th>'
+        f'<th>{t("fleet.issues_th_first")}</th>'
+        f'<th>{t("fleet.issues_th_last")}</th>'
+        '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table>'
+        f'<p class="meta">{t("fleet.issues_note")}</p>'
+        '</div>')
+
+
+def _judgment_form(serial: str, row: dict) -> str:
+    """One flight's judgment control; posts and redirects back."""
+    current = row.get("judgment") or ""
+    options = []
+    for value, label in (("", t("fleet.judge_unset")),
+                         ("normal", t("fleet.judge_normal")),
+                         ("issue", t("fleet.judge_issue"))):
+        selected = " selected" if value == current else ""
+        options.append(
+            f'<option value="{value}"{selected}>'
+            f'{html.escape(label)}</option>')
+    return (
+        f'<form class="judge-form" method="post"'
+        f' action="/fleet/{quote(serial)}/judge">'
+        f'<input type="hidden" name="flight_id" value="{row["id"]}">'
+        '<select name="value">' + ''.join(options) + '</select>'
+        f'<button type="submit">{t("fleet.judge_save")}</button></form>')
 
 
 def build_fleet_html(db_path: str) -> str:
@@ -1163,14 +1222,18 @@ def build_fleet_html(db_path: str) -> str:
         f'<th>{t("fleet.th_last")}</th>'
         f'<th>{t("fleet.th_score")}</th>'
         '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
+    issues = fleet_issues.summarize(fleet_history.query_all_flights(db_path))
+    body += _issues_html(issues)
     return _build_fleet_shell(t("fleet.web_title"), body)
 
 
 def build_airframe_html(db_path: str, serial: str) -> str:
-    """Single-airframe page: metadata line, trend figure, flight table."""
+    """Single-airframe page: metadata, trend, findings, flight table."""
     info = next((f for f in fleet_history.list_airframes(db_path)
                  if f["serial"] == serial), {})
-    rows = fleet_history.query_history(db_path, serial, limit=50)
+    all_rows = fleet_history.query_history(db_path, serial, limit=None)
+    issues = fleet_issues.summarize(all_rows)
+    rows = all_rows[-50:]
 
     heading = info.get("alias") or serial
     meta_bits = [serial]
@@ -1209,6 +1272,7 @@ def build_airframe_html(db_path: str, serial: str) -> str:
             f'<td>{_m("batt_v_min", "V")}</td>'
             f'<td>{_m("vcc_sag", "V")}</td>'
             f'<td>{html.escape(r["fw_version"] or "-")}</td>'
+            f'<td>{_judgment_form(serial, r)}</td>'
             '</tr>')
 
     alias_form = (
@@ -1225,6 +1289,7 @@ def build_airframe_html(db_path: str, serial: str) -> str:
         f' — {html.escape(summary)}</p>'
         + alias_form
         + fig_html
+        + _issues_html(issues)
         + '<div class="card"><table><thead><tr>'
         f'<th>{t("fleet.th_date")}</th>'
         f'<th>{t("fleet.th_log")}</th>'
@@ -1234,6 +1299,7 @@ def build_airframe_html(db_path: str, serial: str) -> str:
         f'<th>{t("fleet.th_vmin")}</th>'
         f'<th>{t("fleet.th_sag")}</th>'
         f'<th>{t("fleet.th_fw")}</th>'
+        f'<th>{t("fleet.th_judgment")}</th>'
         '</tr></thead><tbody>' + ''.join(trs) + '</tbody></table></div>')
     return _build_fleet_shell(heading, body, back_href="/fleet",
                               back_label=t("fleet.web_back_list"))

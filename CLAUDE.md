@@ -54,6 +54,7 @@ src/arduscope/
     pdf_export.py    PDF export via weasyprint (optional dep)
     executive_summary.py  Health score + action-level aggregation
     fleet_history.py Per-airframe flight archive (sqlite, serial-keyed)
+    fleet_issues.py  Recurring analyzer findings over the fleet archive
     trend_analyzer.py  Multi-log trend analysis
     param_conflict.py  Cross-analyzer parameter conflict detection
     param_limits.py  Range limits for suggested parameters

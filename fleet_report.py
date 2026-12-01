@@ -4,6 +4,7 @@ Fleet history CLI — inspect the per-airframe archive (fleet.db).
 
 Usage:
     python3 fleet_report.py --db reports/fleet.db --list
+    python3 fleet_report.py --db reports/fleet.db --issues
     python3 fleet_report.py --db reports/fleet.db 001A002B-3030510C-31323334
     python3 fleet_report.py --db reports/fleet.db 3号机 -o trend.html
     python3 fleet_report.py --db reports/fleet.db --set-alias \\
@@ -37,7 +38,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 from arduscope.lib.i18n import set_locale, t
-from arduscope.lib import fleet_history
+from arduscope.lib import fleet_history, fleet_issues
 
 
 def _print_list(db_path: str) -> None:
@@ -51,6 +52,29 @@ def _print_list(db_path: str) -> None:
     for f in frames:
         print(f"{f['serial']:30} {f['alias']:12} {f['board']:20} "
               f"{f['n_flights']:>7} {f['last_date']}")
+
+
+def _print_issues(db_path: str, serial: str | None) -> None:
+    issues = fleet_issues.summarize(
+        fleet_history.query_all_flights(db_path), serial=serial)
+    if not issues:
+        print(t("fleet.issues_empty"))
+        return
+    where = serial if serial else db_path
+    print(f"{t('fleet.issues_title')} — {where}")
+    print("-" * 92)
+    print(f"{t('fleet.issues_th_analyzer'):22} "
+          f"{t('fleet.issues_th_critical'):>10} "
+          f"{t('fleet.issues_th_warning'):>9} "
+          f"{t('fleet.issues_th_normal_critical'):>18} "
+          f"{t('fleet.issues_th_flights'):>7}  "
+          f"{t('fleet.issues_th_first'):16} "
+          f"{t('fleet.issues_th_last')}")
+    for e in issues:
+        print(f"{e['analyzer']:22} {e['critical']:>10} {e['warning']:>9} "
+              f"{e['normal_critical']:>18} {e['flights']:>7}  "
+              f"{e['first_date'] or '-':16} "
+              f"{e['last_date'] or '-'}")
 
 
 def _render_html(rows, serial: str, out_path: str) -> None:
@@ -115,6 +139,8 @@ def main() -> None:
                         help="fleet database path (default: ./fleet.db)")
     parser.add_argument("--list", action="store_true",
                         help="list all airframes")
+    parser.add_argument("--issues", action="store_true",
+                        help="recurring analyzer findings across flights")
     parser.add_argument("--set-alias", nargs=2,
                         metavar=("SERIAL", "ALIAS"),
                         help="assign a human-friendly name")
@@ -147,6 +173,15 @@ def main() -> None:
             print(t("fleet.cli_alias_set", serial=serial, alias=alias))
         else:
             sys.exit(t("fleet.cli_alias_unknown", serial=serial))
+        return
+
+    if args.issues:
+        serial = None
+        if args.key:
+            serial = fleet_history.resolve_serial(args.db, args.key)
+            if serial is None:
+                sys.exit(t("fleet.cli_not_found", key=args.key))
+        _print_issues(args.db, serial)
         return
 
     if args.list or not args.key:

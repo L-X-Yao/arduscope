@@ -251,7 +251,14 @@ them readable, on the current gate baseline.
   is 813 MB and takes 3.0 to 4.1 GB of memory in the web server. Larger logs
   go through `flight_report.py`.
 - **Old history entries keep old metrics.** `history.json` and `fleet.db` hold
-  what the version of the day computed, and are not recomputed.
+  what the version of the day computed, and are not recomputed. The recurring
+  findings board therefore shows the statuses of the version that archived
+  each flight, not a fresh verdict.
+- **A flight judgment is not a verdict.** `normal` and `issue` in `fleet.db`
+  are the operator's own notes for calibration. They never suppress a card,
+  change an action level or edit a `.param` file. A critical on a flight
+  marked normal is a false-alarm lead; changing a threshold is a separate
+  safety-tier batch with its own evidence.
 
 ## Web server
 

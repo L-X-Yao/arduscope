@@ -16,6 +16,8 @@ Public API:
     NotArchived                                raised by record()
     backfill(db_path, sources, ...)            -> stats dict
     query_history(db_path, serial, limit)      -> list[dict]
+    query_all_flights(db_path)                 -> list[dict]
+    set_judgment(db_path, serial, flight_id, value) -> bool
     build_history_result(rows, serial)         -> AnalysisResult | None
     extract_identity(reader)                   -> (serial, board) | (None, None)
 """
@@ -27,6 +29,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from datetime import datetime, timezone
 
 import numpy as np
 import plotly.graph_objects as go
@@ -153,13 +156,19 @@ CREATE TABLE IF NOT EXISTS flights (
     health_score INTEGER DEFAULT -1,
     fw_version TEXT DEFAULT '',
     fw_hash TEXT DEFAULT '',
-    metrics_json TEXT DEFAULT '{}'
+    metrics_json TEXT DEFAULT '{}',
+    judgment TEXT NOT NULL DEFAULT '',
+    judged_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_flights_serial
     ON flights(serial, flight_date);
 """
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# A judgment is the operator's note for calibration, not a verdict. The
+# values are fixed so an older reader can ignore them safely.
+JUDGMENTS = ("", "normal", "issue")
 
 
 def _check_version(conn: sqlite3.Connection) -> int:
@@ -171,6 +180,16 @@ def _check_version(conn: sqlite3.Connection) -> int:
     return version
 
 
+def _has_judgment(conn: sqlite3.Connection) -> bool:
+    """Whether this database has the v2 judgment columns.
+
+    A reader may open a v1 file before anything writes to it; it must
+    show empty judgments rather than fail on a missing column.
+    """
+    return "judgment" in {
+        row[1] for row in conn.execute("PRAGMA table_info(flights)")}
+
+
 def _connect(db_path: str) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=10.0)
@@ -179,6 +198,16 @@ def _connect(db_path: str) -> sqlite3.Connection:
         version = _check_version(conn)
         if version < SCHEMA_VERSION:
             conn.executescript(_SCHEMA)
+            cols = {row[1] for row in
+                    conn.execute("PRAGMA table_info(flights)")}
+            if "judgment" not in cols:
+                conn.execute(
+                    "ALTER TABLE flights ADD COLUMN judgment TEXT"
+                    " NOT NULL DEFAULT ''")
+            if "judged_at" not in cols:
+                conn.execute(
+                    "ALTER TABLE flights ADD COLUMN judged_at TEXT"
+                    " NOT NULL DEFAULT ''")
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     except Exception:
         conn.close()
@@ -355,30 +384,95 @@ _NEWEST_FIRST = """
 
 
 def query_history(db_path: str, serial: str,
-                  limit: int = 20) -> list[dict]:
-    """Most recent `limit` flights for a serial, oldest first."""
+                  limit: int | None = 20) -> list[dict]:
+    """Most recent `limit` flights for a serial, oldest first.
+
+    limit=None returns every archived flight for the airframe.
+    """
     if not os.path.isfile(db_path):
         return []
     conn = _read_conn(db_path)
     try:
-        rows = conn.execute(
-            "SELECT f.log_name, f.flight_date, f.duration_s, f.health_score,"
-            "       f.fw_version, f.metrics_json"
+        judgment = ("f.judgment" if _has_judgment(conn)
+                    else "'' AS judgment")
+        sql = (
+            "SELECT f.id, f.log_name, f.flight_date, f.duration_s,"
+            f"       f.health_score, f.fw_version, f.metrics_json, {judgment}"
             " FROM flights f WHERE f.serial=?"
-            f" ORDER BY {_NEWEST_FIRST.format(f='f')} LIMIT ?",
-            (serial, limit)).fetchall()
+            f" ORDER BY {_NEWEST_FIRST.format(f='f')}")
+        params: list = [serial]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        rows = conn.execute(sql, params).fetchall()
     finally:
         conn.close()
     out = []
-    for name, date, dur, score, fw, mj in reversed(rows):
+    for fid, name, date, dur, score, fw, mj, judged in reversed(rows):
         try:
             metrics = json.loads(mj)
         except (TypeError, ValueError):
             metrics = {}
-        out.append({"log_name": name, "flight_date": date,
+        out.append({"id": fid, "log_name": name, "flight_date": date,
                     "duration_s": dur, "health_score": score,
-                    "fw_version": fw, "metrics": metrics})
+                    "fw_version": fw, "metrics": metrics,
+                    "judgment": judged or ""})
     return out
+
+
+def query_all_flights(db_path: str) -> list[dict]:
+    """Every archived flight, oldest first, for fleet-wide aggregation."""
+    if not os.path.isfile(db_path):
+        return []
+    conn = _read_conn(db_path)
+    try:
+        judgment = ("f.judgment" if _has_judgment(conn)
+                    else "'' AS judgment")
+        rows = conn.execute(
+            "SELECT f.id, f.serial, f.log_name, f.flight_date,"
+            "       f.duration_s, f.health_score, f.fw_version,"
+            f"       f.metrics_json, {judgment}"
+            " FROM flights f ORDER BY f.id").fetchall()
+    finally:
+        conn.close()
+    out = []
+    for fid, serial, name, date, dur, score, fw, mj, judged in rows:
+        try:
+            metrics = json.loads(mj)
+        except (TypeError, ValueError):
+            metrics = {}
+        out.append({"id": fid, "serial": serial, "log_name": name,
+                    "flight_date": date, "duration_s": dur,
+                    "health_score": score, "fw_version": fw,
+                    "metrics": metrics, "judgment": judged or ""})
+    return out
+
+
+def set_judgment(db_path: str, serial: str, flight_id: int,
+                 value: str) -> bool:
+    """Set or clear one flight's judgment. False if the row is unknown.
+
+    The value is fixed to '', 'normal' or 'issue'; it is metadata for
+    calibration, so it never changes a report or an action level.
+    """
+    if value not in JUDGMENTS:
+        raise ValueError(f"unknown judgment {value!r}")
+    conn = _connect(db_path)
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE flights SET judgment=?, judged_at=?"
+                " WHERE id=? AND serial=?",
+                (value,
+                 "" if value == "" else _utc_now(),
+                 int(flight_id), serial))
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def list_airframes(db_path: str) -> list[dict]:

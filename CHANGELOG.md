@@ -7,6 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 made in a private repository: their entries are kept here, and their tags and
 releases are not published.
 
+## [Unreleased]
+
+### Added
+- The fleet archive shows recurring analyzer findings per airframe and
+  fleet-wide, from the status snapshot each flight already stores. A flight
+  can be marked `normal` or `issue`; a critical on a flight marked normal is
+  listed as a false-alarm lead for calibration. The mark never changes a
+  report, an action level or a `.param` file.
+
 ## [0.14.6] - 2026-12-01
 
 ### Changed

@@ -879,6 +879,52 @@ def fleet_set_alias(key):
     redirect(f'/fleet/{serial}')
 
 
+@app.route('/fleet/<key>/judge', method='POST')
+def fleet_set_judgment(key):
+    """Set or clear one flight's judgment from the airframe page."""
+    # Bottle decodes path segments as Latin-1; recover UTF-8 aliases
+    try:
+        key = key.encode('latin-1').decode('utf-8')
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    db_path = _fleet_db_path()
+    serial = fleet_history.resolve_serial(db_path, key)
+    if serial is None:
+        response.status = 404
+        msg = html.escape(t("fleet.web_not_found", key=key))
+        return _build_fleet_shell(
+            t("fleet.web_title"),
+            f'<div class="card"><p class="empty">{msg}</p></div>')
+    if 'value' not in request.forms:
+        value = None
+    else:
+        value = (request.forms.getunicode('value') or '').strip()
+    if value is None or value not in fleet_history.JUDGMENTS:
+        response.status = 400
+        msg = html.escape(t("fleet.judge_bad_value"))
+        return _build_fleet_shell(
+            t("fleet.web_title"),
+            f'<div class="card"><p class="empty">{msg}</p></div>',
+            back_href=f'/fleet/{serial}')
+    try:
+        flight_id = int(request.forms.getunicode('flight_id') or '')
+    except ValueError:
+        response.status = 400
+        msg = html.escape(t("fleet.judge_bad_flight"))
+        return _build_fleet_shell(
+            t("fleet.web_title"),
+            f'<div class="card"><p class="empty">{msg}</p></div>',
+            back_href=f'/fleet/{serial}')
+    if not fleet_history.set_judgment(db_path, serial, flight_id, value):
+        response.status = 404
+        msg = html.escape(t("fleet.judge_unknown_flight"))
+        return _build_fleet_shell(
+            t("fleet.web_title"),
+            f'<div class="card"><p class="empty">{msg}</p></div>',
+            back_href=f'/fleet/{serial}')
+    redirect(f'/fleet/{serial}')
+
+
 @app.route('/api/history')
 def get_history():
     """Return persistent analysis history."""
