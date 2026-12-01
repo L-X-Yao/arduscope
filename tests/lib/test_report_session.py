@@ -50,6 +50,23 @@ def test_session_composes_diagnosis_then_history(monkeypatch):
 
 
 @pytest.mark.fast
+def test_session_accepts_a_list_of_archive_cards(monkeypatch):
+    pipeline = _pipeline()
+
+    def archive(_pipeline):
+        return [_result("history", "info"), _result("followup", "info")]
+
+    monkeypatch.setattr("arduscope.lib.report_session.run_analysis",
+                        lambda *_args, **_kwargs: pipeline)
+    outcome = ReportSession(
+        AnalysisRequest("x.BIN"), archive=archive).run()
+
+    assert [r.registry_key for r in outcome.results] == [
+        "a", "history", "followup"]
+    assert outcome.history.registry_key == "history"
+
+
+@pytest.mark.fast
 def test_session_turns_a_diagnosis_error_into_a_failed_card(monkeypatch):
     issue = AnalysisIssue(stage="analyzer_load", message="load failed")
     pipeline = _pipeline(issues=[issue])

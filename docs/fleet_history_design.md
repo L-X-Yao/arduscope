@@ -105,6 +105,23 @@ web 上传与 batch_report 走同一 hook；失败（db 锁/坏日志）只警�
   `fleet_report.py --issues` 输出同一张表。
 - 测试：聚合、v0/v1→v2 迁移、v3 拒绝、判定 POST、CLI 输出。
 
+## 8. 建议闭环（2026-12-01）
+
+- 归档指标 `metrics_json` 增加 `suggestions` 列表：每条 `ParamSuggestion`
+  存 `analyzer`、`param`、`current`、`suggested`。不改 schema；旧航次没有
+  该键，不产生闭环卡。
+- `fleet_history.archive_cards()` 归档后返回历史卡与闭环卡。闭环卡取同一
+  机身按时间排序的上一架次，用新日志的实际参数与来源分析器状态对比：
+  建议值是否应用（数值 1% 相对/0.001 绝对容差，字符串精确）、状态是否
+  改善/未变/变差；参数缺失或状态缺失显示“无法判断”。
+- 历史卡仍保持最近 20 架次；当前架次不在窗口内（重分析旧日志）时才回看
+  全部航次来定位上一架次。
+- 闭环卡 status=info，不改变分析器、阈值、action level、报告判定或
+  `.param`；并注明只对比该参数与来源分析器，其他改动也可能影响结果。
+- 未知序列号不做闭环，避免把不同飞机的架次相比。
+- 测试：建议提取、 verdict 矩阵、容差、字符串、缺失参数/状态、无上一
+  架次、重分析旧日志、ReportSession 列表返回。
+
 ## 工作量估算
 
 src/arduscope/lib/fleet_history.py + pipeline hook + 报告节 + fleet_report.py +

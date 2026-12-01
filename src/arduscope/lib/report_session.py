@@ -42,7 +42,8 @@ class ReportSession:
 
     def __init__(self, request: AnalysisRequest, *,
                  diagnose: Callable[[PipelineResult], AnalysisResult | None] | None = None,
-                 archive: Callable[[PipelineResult], AnalysisResult | None] | None = None):
+                 archive: Callable[[PipelineResult],
+                                   AnalysisResult | list[AnalysisResult] | None] | None = None):
         self.request = request
         self._diagnose = diagnose
         self._archive = archive
@@ -89,12 +90,18 @@ class ReportSession:
         history = None
         archive_error = ""
         if self._archive is not None:
+            archived = None
             try:
-                history = self._archive(pipeline)
+                archived = self._archive(pipeline)
             except Exception as e:
                 archive_error = str(e)
-            if history is not None:
-                results.append(history)
+            if archived is not None:
+                cards = (list(archived)
+                         if isinstance(archived, (list, tuple))
+                         else [archived])
+                if cards:
+                    history = cards[0]
+                    results.extend(cards)
 
         return AnalysisOutcome(
             pipeline=pipeline,

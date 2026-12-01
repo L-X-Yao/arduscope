@@ -1101,10 +1101,9 @@ def _run_analysis(job_id: str, filepath: str, original_name: str,
 
         def _archive(pipeline):
             fleet_db = _fleet_db_path()
-            serial, _n = fleet_history.record(
+            serial, _n, cards = fleet_history.archive_cards(
                 fleet_db, pipeline, filepath, log_name=original_name)
-            return fleet_history.build_history_result(
-                fleet_history.query_history(fleet_db, serial), serial)
+            return cards
 
         outcome = ReportSession(
             AnalysisRequest(

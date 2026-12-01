@@ -23,6 +23,8 @@ def test_moved_metadata_helpers_stay_importable():
     assert fleet_history.format_flight_time is log_metadata.format_flight_time
 from arduscope.lib.i18n import t
 from arduscope.lib.log_reader import TextMessage
+from arduscope.lib.results import AnalysisResult
+from arduscope.lib.suggestions import ParamSuggestion
 from arduscope.lib.thresholds import Thresholds
 from tests.test_synthetic_coverage import SyntheticReader
 
@@ -97,6 +99,43 @@ class TestExtraction:
         assert m["vibe_max_x"] == 12.5
         assert m["batt_v_min"] == 22.8
         assert m["rate_rms_r"] == pytest.approx(0.05, abs=1e-3)
+
+    def test_suggestions_are_archived(self):
+        result = AnalysisResult(
+            title="Notch", status="warning", registry_key="notch_tuning",
+            param_suggestions=[ParamSuggestion(
+                param="INS_HNTCH_FREQ", current=80, suggested=120,
+                reason="peak")])
+        pipeline = _pipeline(_reader())
+        pipeline.results = [result]
+        metrics = fleet_history.extract_metrics(pipeline)
+        assert metrics["suggestions"] == [{
+            "analyzer": "notch_tuning", "param": "INS_HNTCH_FREQ",
+            "current": 80, "suggested": 120}]
+
+    def test_archive_cards_add_a_followup_card(self, tmp_path):
+        first = _pipeline(_reader())
+        first.results = [AnalysisResult(
+            title="Notch", status="critical", registry_key="notch_tuning",
+            param_suggestions=[ParamSuggestion(
+                param="INS_HNTCH_FREQ", current=80, suggested=120,
+                reason="peak")])]
+        db = str(tmp_path / "fleet.db")
+        first_log = _logfile(tmp_path, "a.BIN", b"flight-one")
+        _, n1, cards = fleet_history.archive_cards(db, first, first_log)
+        assert n1 == 1 and cards == []
+
+        second_reader = _reader()
+        second_reader.params["INS_HNTCH_FREQ"] = 120.0
+        second = _pipeline(second_reader)
+        second.results = [AnalysisResult(
+            title="Notch", status="good", registry_key="notch_tuning")]
+        second_log = _logfile(tmp_path, "b.BIN", b"flight-two")
+        _, n2, cards = fleet_history.archive_cards(db, second, second_log)
+        assert n2 == 2
+        assert [card.title for card in cards] == [
+            t("fleet.title", serial=SERIAL, n=2), t("followup.title")]
+        assert t("followup.verdict_improved") in cards[1].details[0]
 
 
 class TestBatteryMinimum:

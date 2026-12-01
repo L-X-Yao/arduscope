@@ -144,9 +144,9 @@ def analyze_one(
     def _archive(pipeline):
         from arduscope.lib import fleet_history
         fleet_db = os.path.join(output_dir, "fleet.db")
-        serial, _n = fleet_history.record(fleet_db, pipeline, filepath)
-        return fleet_history.build_history_result(
-            fleet_history.query_history(fleet_db, serial), serial)
+        serial, _n, cards = fleet_history.archive_cards(
+            fleet_db, pipeline, filepath)
+        return cards
 
     try:
         outcome = ReportSession(

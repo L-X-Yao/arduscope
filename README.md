@@ -24,6 +24,7 @@ ArduScope reads ArduPilot `.BIN` logs and runs 32 analyzers to produce actionabl
 - **Interactive HTML reports** — Plotly charts and map code embedded, so reports work offline. No online basemap is loaded; the map shows only the track shape
 - **Multi-log comparison** — track tuning convergence across flights
 - **Fleet history** — every flight auto-archived per airframe (hardware-serial keyed); trend card in reports, `fleet_report.py` CLI (incl. `--backfill` for historical logs and `--issues` for recurring findings) + web fleet page (`/fleet`, with alias editing and per-flight normal/issue marks; a critical on a flight marked normal is a false-alarm lead)
+- **Suggestion follow-up** — the next report of the same airframe states whether the previous flight's suggested parameters were applied and whether the source finding improved, or why it cannot judge; it never changes a verdict or a `.param` file
 - **Web + CLI** — browser drag-and-drop or command-line batch processing
 - **Optional online analysis** — with a model and key, it checks each warning through read-only tools and writes an explanation with citations. Offline analysis is unchanged when no model is configured
 - **Bilingual** — Chinese by default, English with `--lang en`

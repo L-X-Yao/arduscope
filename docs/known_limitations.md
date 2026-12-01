@@ -260,6 +260,24 @@ them readable, on the current gate baseline.
   marked normal is a false-alarm lead; changing a threshold is a separate
   safety-tier batch with its own evidence.
 
+## Suggestion follow-up
+
+- **It compares, it does not prove a cause.** The card checks the suggested
+  parameter's value in the new log and the source analyzer's status between
+  the two archived flights. Other changes made between the flights can also
+  explain the result; the card says so.
+- **It needs a previous archived flight with stored suggestions.** Flights
+  archived before this feature have no suggestion snapshot, so the first
+  new flight after them has no card. The archive also skips a log with an
+  unknown hardware serial, and a log without parameter records cannot show
+  whether a value was applied.
+- **The match tolerance is fixed.** Numbers count as applied within 1%
+  relative or 0.001 absolute; strings compare exactly. A parameter rounded
+  outside that reads as not applied, and the status comparison is a rank
+  (`critical` > `warning` > `info` > `good`), not a measurement.
+- **It is informational.** The card never changes an analyzer verdict, an
+  action level or a `.param` file; it is not a score or a certificate.
+
 ## Web server
 
 - **No login.** It binds to loopback. `--host 0.0.0.0` opens uploads, reports

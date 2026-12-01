@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 import numpy as np
 import plotly.graph_objects as go
 
+from arduscope.lib.followup import build_followup_result
 from arduscope.lib.i18n import t
 from arduscope.lib.log_metadata import (  # noqa: F401 - two re-exported
     extract_flight_date,
@@ -65,12 +66,29 @@ def _safe(v) -> float | None:
     return round(float(v), 3) if v is not None and np.isfinite(v) else None
 
 
+def _scalar(v):
+    """A ParamSuggestion value as a JSON scalar."""
+    if isinstance(v, (str, int, float)):
+        return v
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return str(v)
+
+
 def extract_metrics(pipeline_result) -> dict:
     """Compact per-flight metric set (display-only aggregates)."""
     reader = pipeline_result.reader
     m: dict = {
         "statuses": {r.registry_key: r.status
                      for r in pipeline_result.results if r.registry_key},
+        "suggestions": [
+            {"analyzer": r.registry_key, "param": s.param,
+             "current": _scalar(s.current),
+             "suggested": _scalar(s.suggested)}
+            for r in pipeline_result.results if r.registry_key
+            for s in r.param_suggestions
+        ],
     }
 
     # Vibration: primary-IMU VIBE peaks
@@ -349,6 +367,32 @@ def record(db_path: str, pipeline_result, log_path: str,
     return serial, int(n)
 
 
+def archive_cards(db_path: str, pipeline_result, log_path: str,
+                  log_name: str | None = None):
+    """Record the flight and return (serial, n, report cards).
+
+    The history card keeps its usual 20-flight window. The follow-up
+    card looks further back only when the current flight is older than
+    that window, so a re-analysis of an old log still gets its closure.
+    """
+    serial, n = record(db_path, pipeline_result, log_path,
+                       log_name=log_name)
+    rows = query_history(db_path, serial, limit=20)
+    sha1 = _file_sha1(log_path)
+    follow_rows = rows
+    if not any(r.get("log_sha1") == sha1 for r in rows):
+        follow_rows = query_history(db_path, serial, limit=None)
+    cards = []
+    history = build_history_result(rows, serial)
+    if history is not None:
+        cards.append(history)
+    followup = build_followup_result(
+        follow_rows, serial, sha1, pipeline_result.reader.params)
+    if followup is not None:
+        cards.append(followup)
+    return serial, n, cards
+
+
 def _archived_sha1s(db_path: str) -> set[str]:
     if not os.path.isfile(db_path):
         return set()
@@ -439,8 +483,9 @@ def query_history(db_path: str, serial: str,
         judgment = ("f.judgment" if _has_judgment(conn)
                     else "'' AS judgment")
         sql = (
-            "SELECT f.id, f.log_name, f.flight_date, f.duration_s,"
-            f"       f.health_score, f.fw_version, f.metrics_json, {judgment}"
+            "SELECT f.id, f.log_sha1, f.log_name, f.flight_date,"
+            f"       f.duration_s, f.health_score, f.fw_version,"
+            f"       f.metrics_json, {judgment}"
             " FROM flights f WHERE f.serial=?"
             f" ORDER BY {_NEWEST_FIRST.format(f='f')}")
         params: list = [serial]
@@ -451,15 +496,16 @@ def query_history(db_path: str, serial: str,
     finally:
         conn.close()
     out = []
-    for fid, name, date, dur, score, fw, mj, judged in reversed(rows):
+    for (fid, sha1, name, date, dur, score, fw, mj,
+         judged) in reversed(rows):
         try:
             metrics = json.loads(mj)
         except (TypeError, ValueError):
             metrics = {}
-        out.append({"id": fid, "log_name": name, "flight_date": date,
-                    "duration_s": dur, "health_score": score,
-                    "fw_version": fw, "metrics": metrics,
-                    "judgment": judged or ""})
+        out.append({"id": fid, "log_sha1": sha1, "log_name": name,
+                    "flight_date": date, "duration_s": dur,
+                    "health_score": score, "fw_version": fw,
+                    "metrics": metrics, "judgment": judged or ""})
     return out
 
 

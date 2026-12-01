@@ -7,6 +7,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 made in a private repository: their entries are kept here, and their tags and
 releases are not published.
 
+## [Unreleased]
+
+### Added
+- The next report of the same airframe carries a suggestion follow-up card:
+  for each parameter suggested in the previous archived flight it states
+  whether the new flight applied the value, and whether the source
+  analyzer's status improved, stayed the same or got worse. It says
+  "cannot judge" when the log lacks the parameter or the status. The card
+  is informational and never changes a verdict or a `.param` file.
+
 ## [0.15.0] - 2026-12-01
 
 ### Added

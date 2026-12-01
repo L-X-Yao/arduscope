@@ -398,10 +398,10 @@ def main():
         from arduscope.lib import fleet_history
         db_path = os.path.join(
             os.path.dirname(os.path.abspath(output_path)), "fleet.db")
-        serial, n = fleet_history.record(db_path, pipeline, args.logfile)
+        serial, n, cards = fleet_history.archive_cards(
+            db_path, pipeline, args.logfile)
         print("      " + t("fleet.recorded_note", serial=serial, n=n))
-        return fleet_history.build_history_result(
-            fleet_history.query_history(db_path, serial), serial)
+        return cards
 
     print(f"{t('cli.stage_read')} {os.path.basename(args.logfile)} ...")
     try:
