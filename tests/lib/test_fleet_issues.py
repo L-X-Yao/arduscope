@@ -94,12 +94,15 @@ def test_a_serial_filters_before_aggregation():
 
 
 def test_normal_critical_breaks_a_tie_after_warning():
+    # Same critical/warning counts. b is the normal-marked flight, so the
+    # normal_critical key must put b first; the name tie-break alone would
+    # return a, b.
     rows = [
-        _row({"a": "critical"}, judgment="normal"),
-        _row({"b": "critical"}, judgment="issue"),
+        _row({"a": "critical"}, judgment="issue"),
+        _row({"b": "critical"}, judgment="normal"),
     ]
     order = [e["analyzer"] for e in fleet_issues.summarize(rows)]
-    assert order == ["a", "b"]
+    assert order == ["b", "a"]
 
 
 def test_name_breaks_a_full_tie():
