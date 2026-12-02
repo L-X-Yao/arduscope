@@ -511,22 +511,30 @@ class TestMemoryBudget:
         assert budget._used == 0
         budget.acquire(600)
 
-        ready = threading.Event()
         admitted = threading.Event()
 
         def peer():
-            ready.set()
             budget.acquire(600)
             admitted.set()
             budget.release(600)
 
         thread = threading.Thread(target=peer)
         thread.start()
-        assert ready.wait(2)
-        assert not admitted.wait(0.2)
-        budget.release(600)
-        assert admitted.wait(2)
-        thread.join(2)
+        try:
+            # A started thread can be descheduled before it calls acquire;
+            # wait until its ticket is actually in the queue under the
+            # budget's condition. The deadline is only a failure watchdog.
+            with budget._changed:
+                deadline = time.monotonic() + 2
+                while not budget._waiting and time.monotonic() < deadline:
+                    budget._changed.wait(timeout=0.05)
+                queued = bool(budget._waiting)
+            assert queued, "the peer did not reach the budget queue"
+            assert not admitted.is_set()
+        finally:
+            budget.release(600)
+            thread.join(2)
+        assert admitted.is_set()
         assert budget._used == 0
 
 
