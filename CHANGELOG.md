@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 made in a private repository: their entries are kept here, and their tags and
 releases are not published.
 
-## [Unreleased]
+## [0.16.0] - 2026-12-02
 
 ### Added
 - The next report of the same airframe carries a suggestion follow-up card:
