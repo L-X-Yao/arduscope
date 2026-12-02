@@ -223,7 +223,7 @@ ArduScope is for **ArduPilot tuning engineers**. Strictness is a feature, not a 
 
 [docs/known_limitations.md](docs/known_limitations.md) lists what ArduScope does not do or does not get right. Three to know before acting on a report:
 
-- A critical is common: 293 of the 560 corpus logs carry one, and its share of false alarms has not been measured.
+- A critical is common: 293 of the 560 corpus logs carry one; a 50-card sample across 43 logs found 23 of the 49 decided cards false, and the overall share is unknown.
 - Suggested parameters were flown in SITL, 18 rules of 20, and none on an aircraft. Go through a `.param` file before loading it.
 - A damaged log is read as far as it goes, and readable damage is reported with its byte count and first offset.
 
@@ -251,6 +251,8 @@ arduscope/
 ├── tests/                pytest suite (fast, synthetic, real-log and SITL tiers)
 └── docs/                 Threshold traceability, suggestion evidence, SITL coverage, limitations
 ```
+
+The documentation index is [docs/README.md](docs/README.md).
 
 ## Security
 

@@ -2,7 +2,7 @@
 
 [中文](POSITIONING_zh.md)
 
-**Last updated**: 2026-11-24
+**Last updated**: 2026-12-02
 **Maintainer**: L-X-Yao
 **What this document is for**: what the tool does and does not do is settled against it. To change the positioning, change this file.
 
@@ -116,7 +116,10 @@ Pull requests go through the gates in [CONTRIBUTING.md](CONTRIBUTING.md). One th
 
 ### Ideas with no schedule
 Listed to show where the project was heading. None is a promise:
-- Trends over many flights, as a tuning convergence assistant
+- A tuning-convergence view that puts the whole loop in one place. The tool
+  already compares flights, keeps per-airframe history and follows a
+  suggestion into the next flight; consolidating those pages into one view
+  is not scheduled.
 - An anonymous community log dataset, for thresholds calibrated on statistics
 - Mission Planner and MAVProxy integration
 - Two tiers of threshold, warning and optimize

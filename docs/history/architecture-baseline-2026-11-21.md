@@ -1,5 +1,10 @@
 # Architecture baseline, 2026-11-21
 
+> **Historical snapshot.** Facts here are as of 2026-11-21 and some have
+> changed since (notably `fleet.db` and `history.json` now carry schema
+> versions). Current behavior is in [../architecture.md](../architecture.md)
+> and [../fleet_history_design.md](../fleet_history_design.md).
+
 Read-only baseline before the architecture hardening phases. Starting point:
 v0.12.11, tag/release commit `071d0d7`, code commit `4dd885d`.
 

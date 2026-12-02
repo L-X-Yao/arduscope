@@ -90,7 +90,9 @@ tests/               pytest suite, grouped by the code each test exercises
   analyzers/ lib/ web/ agent/ cli/ tools/ integration/ sitl/  test folders
   binlog.py          Writes real-format .BIN files for CI
 docs/                Documentation
+  README.md          Index of current documents and the history archive
   architecture.md    Layers, dependency rules, extension points, known debt
+  workflow.md        Development workflow and gate tiers
   adr/               Architecture decisions and the final package layout
   history/           Point-in-time audit and rescan records
   convergence_criteria.md  Threshold source traceability table
@@ -98,6 +100,8 @@ docs/                Documentation
   known_limitations.md     What the tool does not do or does not get right
   online_agent.md          Online analysis: usage, tools, egress, fallbacks
   sitl.md                  SITL scenario matrix and coverage gaps
+  fleet_history_design.md  Fleet archive design record (v1 + v2 judgment and follow-up)
+  msg_coverage.md          Message coverage snapshot (2026-07-15)
 tools/               Repository consistency and release tooling
   check_thresholds.py  Threshold source checker and convergence-table generator
 flight_report.py     Thin CLI shim (single log)

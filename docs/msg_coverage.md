@@ -1,5 +1,9 @@
 # Log message coverage map
 
+> **Snapshot, not current coverage.** This map records the 2026-07-15
+> corpus and is not refreshed with every analyzer change. Re-run
+> `tools/scan_msg_coverage.py` before acting on a row.
+
 Which ArduPilot `.BIN` message types exist in real logs, and which of
 them ArduScope's analyzers actually consume. Every type that appears in
 logs but is referenced nowhere in `analyzers/` or `lib/` is a diagnostic

@@ -42,9 +42,10 @@ The final packages are `analyzers`, `lib`, `web`, `agent` and `locales` under
 ## Rules
 
 1. `src/arduscope/analyzers/*` may import `lib`; `lib` must not import
-   `analyzers`, except for the function-local `discover_analyzers` imports in
-   `src/arduscope/lib/pipeline.py` and `src/arduscope/lib/fleet_history.py`.
-   Those three imports break the import cycle and are allowlisted.
+   `analyzers`, except for the function-local imports in
+   `src/arduscope/lib/pipeline.py` (`load_analyzers`, two places) and
+   `src/arduscope/lib/fleet_history.py` (`discover_analyzers`). Those three
+   imports break the import cycle and are allowlisted.
    `tools/lint_project.py` check 8 enforces this rule.
 2. `lib` and `analyzers` must not import an entry module. `analyzers` must not
    import `src/arduscope/agent`. The same check enforces both and still
