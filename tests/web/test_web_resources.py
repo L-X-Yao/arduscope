@@ -479,50 +479,55 @@ class TestMemoryBudget:
         assert largest < web_app.MAX_UPLOAD_BYTES
 
     def test_worker_budgets_by_file_size(self, report_dir, monkeypatch):
-        running, peak, lock = [0], [0], threading.Lock()
-        together = []
+        budget = web_app._MemoryBudget(1000)
+        monkeypatch.setattr(web_app.STATE.jobs, "budget", budget)
+        monkeypatch.setattr("arduscope.lib.web_limits.ANALYSIS_BASE_BYTES", 0)
+        monkeypatch.setattr(
+            "arduscope.lib.web_limits.ANALYSIS_PEAK_PER_LOG_BYTE", 1)
+
+        # The worker charges the log's estimated peak, then releases it.
+        seen = []
 
         def fake_analysis(*args, **kwargs):
-            with lock:
-                running[0] += 1
-                peak[0] = max(peak[0], running[0])
-            if together:
-                # Waits for the others, so being allowed to run in parallel
-                # does not depend on how fast the threads happen to start.
-                together[0].wait(timeout=5)
-            else:
-                time.sleep(0.05)
-            with lock:
-                running[0] -= 1
+            seen.append(budget._used)
             raise RuntimeError("stop here")
 
-        def run_all(sizes):
-            threads = []
-            for i, size in enumerate(sizes):
-                path = report_dir / f"upload_{i}.BIN"
-                path.write_bytes(b"x" * size)
-                web_app.STATE.jobs.jobs[str(i)] = {"id": str(i), "status": "queued"}
-                threads.append(threading.Thread(
-                    target=web_app._run_analysis,
-                    args=(str(i), str(path), f"{i}.BIN")))
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(5)
+        monkeypatch.setattr(
+            "arduscope.lib.report_session.run_analysis", fake_analysis)
+        path = report_dir / "upload_0.BIN"
+        path.write_bytes(b"x" * 300)
+        web_app.STATE.jobs.jobs["0"] = {"id": "0", "status": "queued"}
+        web_app._run_analysis("0", str(path), "0.BIN")
+        assert seen == [300]
+        assert budget._used == 0
 
-        monkeypatch.setattr("arduscope.lib.report_session.run_analysis", fake_analysis)
-        monkeypatch.setattr(web_app, "ANALYSIS_BASE_BYTES", 0)
-        monkeypatch.setattr(web_app, "ANALYSIS_PEAK_PER_LOG_BYTE", 1)
-        monkeypatch.setattr(web_app.STATE.jobs, "budget",
-                            web_app._MemoryBudget(1000))
+        # Three 300-byte logs fit; a second 600-byte log waits for the
+        # first to release. No second thread with a short timeout: the
+        # assertion is on the budget itself.
+        for _ in range(3):
+            budget.acquire(300)
+        assert budget._used == 900
+        budget.release(900)
+        assert budget._used == 0
+        budget.acquire(600)
 
-        run_all([600, 600, 600])
-        assert peak[0] == 1
+        ready = threading.Event()
+        admitted = threading.Event()
 
-        peak[0] = 0
-        together.append(threading.Barrier(3))
-        run_all([300, 300, 300])
-        assert peak[0] == 3
+        def peer():
+            ready.set()
+            budget.acquire(600)
+            admitted.set()
+            budget.release(600)
+
+        thread = threading.Thread(target=peer)
+        thread.start()
+        assert ready.wait(2)
+        assert not admitted.wait(0.2)
+        budget.release(600)
+        assert admitted.wait(2)
+        thread.join(2)
+        assert budget._used == 0
 
 
 class TestUploadCleanup:
