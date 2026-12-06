@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/L-X-Yao/arduscope/actions/workflows/ci.yml/badge.svg)](https://github.com/L-X-Yao/arduscope/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-green.svg)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-green.svg)](https://www.python.org/)
 
 ArduPilot .BIN flight log diagnostic tool. Turns "it flies bad" into "change this parameter".
 
@@ -46,7 +46,7 @@ interface in the browser.
 ArduScope is not published on PyPI. A package there called `arduscope` or
 `ardupilot-scope` is not this project.
 
-From source, with Python 3.10 or later:
+From source, with Python 3.11 or later:
 
 ```bash
 git clone https://github.com/L-X-Yao/arduscope.git

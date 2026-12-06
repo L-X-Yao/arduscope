@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 made in a private repository: their entries are kept here, and their tags and
 releases are not published.
 
+## [Unreleased]
+
+### Changed
+- Python 3.10 is no longer supported. It reached end-of-life on 2026-10-01;
+  the minimum is now Python 3.11, and CI no longer tests 3.10.
+
 ## [0.16.0] - 2026-12-02
 
 ### Added

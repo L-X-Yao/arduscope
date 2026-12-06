@@ -282,7 +282,7 @@ def check_closure(site_packages: str, py_ver: str) -> list[str]:
 
 def _get_compiler(py_ver: str, build_dir: str) -> str:
     """
-    Return path to a Python executable matching py_ver (e.g. "3.10.12").
+    Return path to a Python executable matching py_ver (e.g. "3.14.10").
 
     Search order:
       1. System python3.X matching the minor version

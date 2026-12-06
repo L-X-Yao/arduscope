@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/L-X-Yao/arduscope/actions/workflows/ci.yml/badge.svg)](https://github.com/L-X-Yao/arduscope/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-green.svg)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-green.svg)](https://www.python.org/)
 
 ArduPilot `.BIN` 飞行日志诊断工具。把"飞得不好"翻译成"改哪个参数"。
 
@@ -43,7 +43,7 @@ Windows 且没有 Python：从 [Releases](https://github.com/L-X-Yao/arduscope/r
 
 ArduScope 不在 PyPI 上发布，PyPI 上名为 `arduscope` 或 `ardupilot-scope` 的包不是本项目。
 
-从源码安装，需要 Python 3.10 或更高：
+从源码安装，需要 Python 3.11 或更高：
 
 ```bash
 git clone https://github.com/L-X-Yao/arduscope.git
