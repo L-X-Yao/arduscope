@@ -207,6 +207,21 @@ def test_binary_foreign_hook_can_be_forced(tmp_path, monkeypatch):
         assert fh.read() == original
 
 
+def test_unreadable_ledger_still_records(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    os.makedirs(os.path.join(work, ".git", "review-ledger.jsonl"))
+    sha = "a" * 40
+    stdin = f"refs/heads/main {sha} refs/heads/main {'c' * 40}\n"
+
+    result = subprocess.run([sys.executable, str(HOOK), "origin", "url"],
+                            cwd=work, input=stdin, capture_output=True, text=True)
+
+    assert result.returncode == 0
+    record_path = os.path.join(work, ".git", "review-hook-dryrun.jsonl")
+    records = [json.loads(line) for line in open(record_path, encoding="utf-8")]
+    assert [record["result"] for record in records] == ["no_pass"]
+
+
 def test_shim_never_blocks_on_tool_failure(tmp_path, monkeypatch):
     work = _repo(tmp_path, monkeypatch)
     result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
