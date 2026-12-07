@@ -47,10 +47,11 @@ def hook_path(repo):
 
 def is_ours(path):
     try:
-        with open(path, encoding="utf-8", newline="") as fh:
-            return fh.read() == SHIM
+        with open(path, "rb") as fh:
+            data = fh.read()
     except OSError:
         return False
+    return data.replace(b"\r\n", b"\n") == SHIM.encode("utf-8")
 
 
 def install(repo, force):
@@ -63,8 +64,8 @@ def install(repo, force):
         if os.path.exists(backup):
             die(f"{backup} exists; move it before forcing a second replacement")
         os.replace(target, backup)
-    with open(target, "w", encoding="utf-8") as fh:
-        fh.write(SHIM)
+    with open(target, "wb") as fh:
+        fh.write(SHIM.encode("utf-8"))
     os.chmod(target, 0o755)
     print(f"installed {target} (dry-run)")
 

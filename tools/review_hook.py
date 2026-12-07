@@ -41,7 +41,9 @@ def read_refs(stream):
         if len(parts) != 4:
             continue
         local_ref, local_sha, remote_ref, remote_sha = parts
-        if not local_ref.startswith("refs/") and local_ref != "(delete)":
+        if local_ref == "(delete)":
+            continue
+        if not local_ref.startswith("refs/"):
             continue
         if not remote_ref.startswith("refs/"):
             continue

@@ -54,7 +54,8 @@ def test_read_refs_skips_deletes_and_bad_lines():
         f"garbage {sha_b} refs/heads/main {'e' * 40}\n"
         f"refs/heads/main {'1' * 41} refs/heads/main {'f' * 40}\n"
         f"refs/heads/main {'6' * 40} refs/heads/main garbage\n"
-        f"refs/heads/main {'7' * 40} refs/heads/main {'8' * 64}\n")
+        f"refs/heads/main {'7' * 40} refs/heads/main {'8' * 64}\n"
+        f"(delete) {'9' * 40} refs/heads/old {'d' * 40}\n")
 
     refs = review_hook.read_refs(lines)
 
@@ -168,6 +169,42 @@ def test_invalid_utf8_ledger_still_records(tmp_path, monkeypatch):
     record_path = os.path.join(work, ".git", "review-hook-dryrun.jsonl")
     records = [json.loads(line) for line in open(record_path, encoding="utf-8")]
     assert [record["result"] for record in records] == ["pass"]
+
+
+def test_crlf_shim_is_recognized(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    hook = os.path.join(work, ".git", "hooks", "pre-push")
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    with open(hook, "rb") as fh:
+        data = fh.read()
+    with open(hook, "wb") as fh:
+        fh.write(data.replace(b"\n", b"\r\n"))
+
+    result = _tool(INSTALLER, "status", "--repo", work, cwd=work)
+    assert "installed" in result.stdout
+
+    result = _tool(INSTALLER, "uninstall", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    assert not os.path.exists(hook)
+
+
+def test_binary_foreign_hook_can_be_forced(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    hook = os.path.join(work, ".git", "hooks", "pre-push")
+    os.makedirs(os.path.dirname(hook), exist_ok=True)
+    original = b"\xff\xfe\x00binary\n"
+    with open(hook, "wb") as fh:
+        fh.write(original)
+
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode != 0
+    assert "use --force" in result.stderr
+
+    result = _tool(INSTALLER, "install", "--repo", work, "--force", cwd=work)
+    assert result.returncode == 0, result.stderr
+    with open(hook + ".arduscope-backup", "rb") as fh:
+        assert fh.read() == original
 
 
 def test_shim_never_blocks_on_tool_failure(tmp_path, monkeypatch):
