@@ -1,0 +1,134 @@
+"""Review pre-push hook: ref parsing, ledger lookup, dry-run record, install.
+
+The hook runs inside git's push path, so the tests drive it as git does: real
+repositories under tmp_path, ref lines on stdin, and the record read back from
+the git common dir.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+
+import pytest
+
+from tests import _gitrepo
+from tests._repo import TOOLS_DIR
+
+pytestmark = pytest.mark.fast
+
+sys.path.insert(0, str(TOOLS_DIR))
+
+import install_review_hook  # noqa: E402
+import review_hook  # noqa: E402
+
+HOOK = TOOLS_DIR / "review_hook.py"
+INSTALLER = TOOLS_DIR / "install_review_hook.py"
+
+
+def _repo(tmp_path, monkeypatch) -> str:
+    _gitrepo.hermetic(monkeypatch)
+    work = tmp_path / "work"
+    _gitrepo.git(tmp_path, "init", "-q", "-b", "main", str(work))
+    (work / "a.txt").write_text("one\n", encoding="utf-8")
+    _gitrepo.git(work, "add", "a.txt")
+    _gitrepo.git(work, "commit", "-q", "-m", "base")
+    return str(work)
+
+
+def _tool(script, *args, cwd):
+    return subprocess.run([sys.executable, str(script), *args], cwd=cwd,
+                          capture_output=True, text=True)
+
+
+def test_read_refs_skips_deletes_and_bad_lines():
+    sha_a, sha_b = "a" * 40, "b" * 40
+    lines = io.StringIO(
+        f"refs/heads/main {sha_a} refs/heads/main {'c' * 40}\n"
+        f"(delete) {'0' * 40} refs/heads/old {'d' * 40}\n"
+        "not a ref line\n")
+
+    refs = review_hook.read_refs(lines)
+
+    assert refs == [{"local_ref": "refs/heads/main", "local_sha": sha_a,
+                     "remote_ref": "refs/heads/main", "remote_sha": "c" * 40}]
+
+
+def test_find_pass_binds_head_and_verdict():
+    sha = "a" * 40
+    entries = [{"head_sha": sha, "verdict": "FAIL"},
+               {"head_sha": "b" * 40, "verdict": "PASS"}]
+
+    assert not review_hook.find_pass(entries, sha)
+    assert review_hook.find_pass(entries, "b" * 40)
+
+
+def test_hook_records_dry_run_and_always_succeeds(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    passed_sha, other_sha = "a" * 40, "b" * 40
+    ledger = os.path.join(work, ".git", "review-ledger.jsonl")
+    with open(ledger, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"head_sha": passed_sha, "verdict": "PASS"}) + "\n")
+    stdin = (f"refs/heads/main {passed_sha} refs/heads/main {'c' * 40}\n"
+             f"refs/heads/main {other_sha} refs/heads/main {'d' * 40}\n")
+
+    result = subprocess.run([sys.executable, str(HOOK), "origin", "url"],
+                            cwd=work, input=stdin, capture_output=True, text=True)
+
+    assert result.returncode == 0
+    assert "PASS ledger entry" in result.stderr
+    assert "no PASS ledger entry" in result.stderr
+    record_path = os.path.join(work, ".git", "review-hook-dryrun.jsonl")
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(record_path).st_mode) == 0o600
+    records = [json.loads(line) for line in open(record_path, encoding="utf-8")]
+    assert [record["result"] for record in records] == ["pass", "no_pass"]
+    assert all(record["mode"] == "dry-run" for record in records)
+
+
+def test_install_uninstall_round_trip(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    hook = os.path.join(work, ".git", "hooks", "pre-push")
+
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    assert install_review_hook.MARKER in open(hook, encoding="utf-8").read()
+    if os.name == "posix":
+        assert os.stat(hook).st_mode & 0o111
+
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+
+    with open(hook, "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\nexit 0\n")
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode != 0
+    assert "use --force" in result.stderr
+
+    result = _tool(INSTALLER, "install", "--repo", work, "--force", cwd=work)
+    assert result.returncode == 0, result.stderr
+    backup = hook + ".arduscope-backup"
+    assert "exit 0" in open(backup, encoding="utf-8").read()
+
+    result = _tool(INSTALLER, "uninstall", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    assert "exit 0" in open(hook, encoding="utf-8").read()
+    assert not os.path.exists(backup)
+
+
+def test_uninstall_leaves_a_foreign_hook(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    hook = os.path.join(work, ".git", "hooks", "pre-push")
+    os.makedirs(os.path.dirname(hook), exist_ok=True)
+    with open(hook, "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\nexit 0\n")
+
+    result = _tool(INSTALLER, "uninstall", "--repo", work, cwd=work)
+
+    assert result.returncode != 0
+    assert "not the review hook" in result.stderr
+    assert os.path.exists(hook)

@@ -14,6 +14,9 @@ releases are not published.
   records the base and head trees, the full diff hash, the worktree state,
   the brief hash and test and gate evidence, and a verdict is checked
   against it and appended to a private ledger outside the worktree.
+- A pre-push dry-run check records whether a pushed head has a PASS entry
+  in that ledger. `tools/install_review_hook.py` installs, removes or
+  reports it; it never blocks a push.
 
 ### Changed
 - Python 3.10 is no longer supported. It reached end-of-life on 2026-10-01;

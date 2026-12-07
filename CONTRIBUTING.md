@@ -36,6 +36,12 @@ is a review outcome, not a merge or release permission: the integrator's
 gate and the maintainer's authorization still apply, and releases are asked
 for item by item.
 
+The integrator may install a pre-push check with
+`python3 tools/install_review_hook.py install`. It looks for a PASS entry
+bound to the pushed head and writes a dry-run record under the git common
+dir; it never blocks a push. `uninstall` removes it and restores any hook it
+replaced.
+
 ## External pull requests
 
 An external contributor runs `tools/ci_local.py` and the tests for the changed
