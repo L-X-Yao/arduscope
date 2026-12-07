@@ -365,9 +365,12 @@ def _require_review_pass() -> None:
                         or entry.get("review_kind") != "code"
                         or entry.get("head_sha") != commit):
                     continue
+                model = entry.get("model")
+                if not isinstance(model, str) or not model.strip():
+                    continue
                 # The ledger is append-only: the last verdict per reviewer
                 # is that reviewer's current one.
-                latest[entry.get("model") or ""] = entry.get("verdict")
+                latest[model.strip()] = entry.get("verdict")
     except OSError as exc:
         raise Refused(f"Cannot read the review ledger {path}: {exc}") from None
     if not latest:

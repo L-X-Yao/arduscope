@@ -264,6 +264,21 @@ class TestReleasePy:
             run("patch", "--yes", terminal=False)
         assert run.untouched
 
+    @pytest.mark.parametrize("model", [None, "", "   ", 123, ["x"]])
+    def test_a_review_needs_a_nonempty_string_model(
+            self, tmp_path, monkeypatch, model):
+        entry = _review_entry("PASS")
+        if model is None:
+            entry.pop("model")
+        else:
+            entry["model"] = model
+        run = _Run(tmp_path, monkeypatch, review=False)
+        ledger = tmp_path / "review-ledger.jsonl"
+        ledger.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match="No PASS code review"):
+            run("patch", "--yes", terminal=False)
+        assert run.untouched
+
 
 def _clean_repo(command, **kwargs):
     """git on a clean tree, on main, where the new tag does not exist."""
