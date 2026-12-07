@@ -9,8 +9,8 @@ land, and become the new version's section here.
 Nothing is written until every pre-flight check has passed, in this order:
 on `main`; able to hear the answer about the push; a clean tree and index;
 fetched, with `main` level with `origin/main` and the new tag absent here and
-on origin; a passing gate; notes to date; a version file that can carry the
-new version. `main` and the tag then leave in one atomic push, so a push that
+on origin; a passing gate and a PASS review bound to HEAD; notes to date; a
+version file that can carry the new version. `main` and the tag then leave in one atomic push, so a push that
 is refused leaves both local.
 
 The version is read, and rewritten, through tools/version_source.py: the one
@@ -28,6 +28,7 @@ Usage:
 
 import argparse
 import datetime
+import json
 import os
 import re
 import shutil
@@ -329,6 +330,48 @@ def _require_gate_pass() -> None:
                       f"Run tools/release_gate.py on this commit first.")
 
 
+def _review_ledger_path() -> str:
+    result = _git("rev-parse", "--git-common-dir", check=False)
+    common = result.stdout.strip() if result.returncode == 0 else ""
+    if not common:
+        raise Refused(
+            "Cannot find the git common directory for the review ledger.")
+    if not os.path.isabs(common):
+        common = os.path.join(os.getcwd(), common)
+    return os.path.join(os.path.abspath(common), "review-ledger.jsonl")
+
+
+def _require_review_pass() -> None:
+    commit = release_gate.head_commit()
+    path = _review_ledger_path()
+    if not os.path.exists(path):
+        raise Refused(
+            f"No review ledger at {path}. Emit a review packet, have it "
+            f"reviewed, and append the verdict to the ledger first.")
+    passed = False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if (isinstance(entry, dict)
+                        and entry.get("head_sha") == commit
+                        and entry.get("verdict") == "PASS"):
+                    passed = True
+                    break
+    except OSError as exc:
+        raise Refused(f"Cannot read the review ledger {path}: {exc}") from None
+    if not passed:
+        raise Refused(
+            f"No PASS review for {commit[:10]}. Emit a review packet, have "
+            f"it reviewed, and append the verdict to the ledger first.")
+
+
 def _require_notes() -> None:
     # The notes have to exist before anything is written: this used to bump
     # src/arduscope/__init__.py first and only then find [Unreleased] empty,
@@ -386,6 +429,7 @@ def main() -> None:
         _require_clean_tree()
         _require_publishable(tag)
         _require_gate_pass()
+        _require_review_pass()
         _require_notes()
         bumped = _bumped_bytes(new_ver)
     except Refused as e:

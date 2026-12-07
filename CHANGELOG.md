@@ -21,6 +21,8 @@ releases are not published.
 ### Changed
 - Python 3.10 is no longer supported. It reached end-of-life on 2026-10-01;
   the minimum is now Python 3.11, and CI no longer tests 3.10.
+- `tools/release.py` refuses a commit without a PASS review bound to that
+  commit in the review ledger, in addition to the release-gate pass.
 
 ## [0.16.0] - 2026-12-02
 

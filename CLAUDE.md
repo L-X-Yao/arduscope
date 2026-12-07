@@ -218,8 +218,9 @@ gh release edit vX.Y.Z --draft=false
 python3 tools/verify_release.py vX.Y.Z  # published, immutable, three assets
 ```
 
-`release.py` refuses a commit without a pass from the gate, a branch other
-than `main`, a local `main` not level with `origin/main`, a dirty tree, an
+`release.py` refuses a commit without a pass from the gate and a PASS review
+bound to that commit in the review ledger, a branch other than `main`, a
+local `main` not level with `origin/main`, a dirty tree, an
 origin with more than one push URL, a tag already here or on origin, and a
 non-terminal run without `--yes`. It bumps the one `__version__` assignment,
 dates the notes, commits, tags `vX.Y.Z` and pushes `main` and the tag

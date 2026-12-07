@@ -283,8 +283,9 @@ so a rebuild waits for it. Anything else that flies should take it too.
    versions it ran on, and it names any library off those pins.
 3. Push the gated commit to `origin/main`, then run
    `python3 tools/release.py patch` from `main`, in a terminal (or add
-   `--yes` for a headless run). It refuses a commit without a pass, a branch
-   other than `main`, a local `main` that is not level with `origin/main`, an
+   `--yes` for a headless run). It refuses a commit without a pass and a
+   PASS review in the ledger bound to that commit, a branch other than
+   `main`, a local `main` that is not level with `origin/main`, an
    origin with more than one push URL, an existing tag here or on origin, a
    dirty tree, and a non-terminal run without `--yes`. It dates the notes,
    commits, tags and pushes `main` and the tag atomically. The tag starts

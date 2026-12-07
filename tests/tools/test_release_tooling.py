@@ -25,6 +25,7 @@ from tests._repo import REPO_ROOT, TOOLS_DIR
 import builtins
 import hashlib
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -139,6 +140,10 @@ class TestReleasePy:
         monkeypatch.setattr(mod.subprocess, "run", _clean_repo)
         monkeypatch.setattr(mod.release_gate, "head_commit", lambda: "abc")
         monkeypatch.setattr(mod.release_gate, "passed", lambda commit: True)
+        ledger = tmp_path / "review-ledger.jsonl"
+        ledger.write_text(json.dumps({"head_sha": "abc", "verdict": "PASS"})
+                          + "\n", encoding="utf-8")
+        monkeypatch.setattr(mod, "_review_ledger_path", lambda: str(ledger))
         monkeypatch.setattr(mod, "_current_version", lambda: "0.9.3")
         monkeypatch.setattr(mod, "_clean_dist", lambda: calls.append("dist"))
         monkeypatch.setattr(mod, "_update_version_file", calls.append)
@@ -187,6 +192,19 @@ class TestReleasePy:
         with pytest.raises(SystemExit, match="No passing gate"):
             mod.main()
         assert not calls
+
+    @pytest.mark.parametrize("review, head, message", [
+        (False, "abc", "No review ledger"),
+        ("FAIL", "abc", "No PASS review"),
+        (True, "def", "No PASS review"),
+    ])
+    def test_a_release_needs_a_pass_review_bound_to_head(
+            self, tmp_path, monkeypatch, review, head, message):
+        """A gate pass is not enough: the ledger must hold a PASS for HEAD."""
+        run = _Run(tmp_path, monkeypatch, review=review, review_head=head)
+        with pytest.raises(SystemExit, match=message):
+            run("patch", "--yes", terminal=False)
+        assert run.untouched
 
 
 def _clean_repo(command, **kwargs):
@@ -265,6 +283,7 @@ class _Run:
     """
 
     def __init__(self, tmp_path, monkeypatch, gate=True, notes=True,
+                 review=True, review_head="abc",
                  version_file=b'__version__ = "0.9.3"\n', **answers):
         self.monkeypatch = monkeypatch
         self.version_file = tmp_path / "src" / "arduscope" / "__init__.py"
@@ -284,6 +303,13 @@ class _Run:
         monkeypatch.chdir(tmp_path)
         self.trace = []
         self.mod = _load_release()
+        ledger = tmp_path / "review-ledger.jsonl"
+        if review:
+            verdict = "PASS" if review is True else review
+            ledger.write_text(
+                json.dumps({"head_sha": review_head, "verdict": verdict})
+                + "\n", encoding="utf-8")
+        monkeypatch.setattr(self.mod, "_review_ledger_path", lambda: str(ledger))
         monkeypatch.setattr(self.mod.subprocess, "run",
                             _Git(self.trace, **{**LEVEL, **answers}))
         monkeypatch.setattr(self.mod.release_gate, "head_commit",
@@ -796,6 +822,13 @@ class TestAgainstOrigin:
             release.mod._require_publishable("v0.0.2")
 
 
+def _write_review_pass(work):
+    head = gitrepo.git(work, "rev-parse", "HEAD")
+    ledger = work / ".git" / "review-ledger.jsonl"
+    ledger.write_text(json.dumps({"head_sha": head, "verdict": "PASS"}) + "\n",
+                      encoding="utf-8")
+
+
 class TestAReleaseReachesOrigin:
     """main() end to end on a real repository, against a bare origin."""
 
@@ -803,6 +836,7 @@ class TestAReleaseReachesOrigin:
     def release(self, tmp_path, monkeypatch):
         gitrepo.hermetic(monkeypatch)
         work, origin = gitrepo.repository(tmp_path, version="0.0.1")
+        _write_review_pass(work)
         (work / "CHANGELOG.md").write_text(
             "# Changelog\n\n## [Unreleased]\n\n### Changed\n- new\n",
             encoding="utf-8")
@@ -847,6 +881,7 @@ class TestAReleaseReachesOrigin:
         (work / gitrepo.VERSION_FILE).write_bytes(data)
         gitrepo.git(work, "commit", "-q", "-am", "docs: line endings")
         gitrepo.git(work, "push", "-q", "origin", "main")
+        _write_review_pass(work)
 
         release.mod.main()
 
@@ -870,6 +905,7 @@ class TestAReleaseReachesOrigin:
             encoding="utf-8")
         gitrepo.git(work, "commit", "-q", "-am", "docs: note an old version")
         gitrepo.git(work, "push", "-q", "origin", "main")
+        _write_review_pass(work)
 
         release.mod.main()
 
