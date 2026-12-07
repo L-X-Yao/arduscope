@@ -20,6 +20,22 @@ change. Docs and CI changes use an integrator self-check and
 the snapshot and corpus steps. The third session is omitted only when a batch
 has no independent work for it.
 
+## Review packets
+
+A batch's blind review can be bound to a review packet rather than a pasted
+diff. `python3 tools/review_packet.py emit` records the base and head trees,
+the full diff hash, the worktree state, the brief hash and any test and gate
+evidence; `verify` rejects an edited packet, a PASS on a `provisional`
+packet and a `fixed` finding without fail-first evidence. The reviewer
+receives the packet, not the writer's report.
+
+The format is the cross-project `review-packet-spec.md` v0.2, kept outside
+this repository at `~/.local/share/ai-eval/`. The ledger is
+`<git-common-dir>/review-ledger.jsonl`, mode 0600, never committed. A PASS
+is a review outcome, not a merge or release permission: the integrator's
+gate and the maintainer's authorization still apply, and releases are asked
+for item by item.
+
 ## External pull requests
 
 An external contributor runs `tools/ci_local.py` and the tests for the changed

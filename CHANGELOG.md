@@ -9,6 +9,12 @@ releases are not published.
 
 ## [Unreleased]
 
+### Added
+- `tools/review_packet.py` binds a blind review to one diff: a packet
+  records the base and head trees, the full diff hash, the worktree state,
+  the brief hash and test and gate evidence, and a verdict is checked
+  against it and appended to a private ledger outside the worktree.
+
 ### Changed
 - Python 3.10 is no longer supported. It reached end-of-life on 2026-10-01;
   the minimum is now Python 3.11, and CI no longer tests 3.10.
