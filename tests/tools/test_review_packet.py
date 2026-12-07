@@ -191,6 +191,97 @@ def test_ledger_defaults_to_git_common_dir_and_is_private(tmp_path, monkeypatch)
     assert "1 entry" in query.stdout
 
 
+def test_verify_checks_verdict_identity(tmp_path, monkeypatch):
+    work, base = _repo(tmp_path, monkeypatch)
+    packet = _emit(work, base, tmp_path)
+    for key, value in (("schema", "review-verdict/1"),
+                       ("task_id", "another-task"),
+                       ("review_kind", "evidence")):
+        verdict = _write(tmp_path / "verdict.json", _verdict(packet, **{key: value}))
+        result = _tool("verify", "--packet", str(tmp_path / "packet.json"),
+                       "--verdict", verdict)
+        assert result.returncode != 0, key
+        assert key in result.stderr, key
+
+
+def test_finding_requires_line_or_repro(tmp_path, monkeypatch):
+    work, base = _repo(tmp_path, monkeypatch)
+    packet = _emit(work, base, tmp_path)
+    finding = {"id": "M1", "severity": "medium", "file": "a.txt", "evidence": "claim"}
+    verdict = _write(tmp_path / "verdict.json",
+                     _verdict(packet, findings=[finding]))
+
+    result = _tool("verify", "--packet", str(tmp_path / "packet.json"),
+                   "--verdict", verdict)
+    assert result.returncode != 0
+    assert "neither line nor repro" in result.stderr
+
+    finding["repro"] = "run the tool on a two-commit repository"
+    verdict = _write(tmp_path / "verdict.json",
+                     _verdict(packet, findings=[finding]))
+    result = _tool("verify", "--packet", str(tmp_path / "packet.json"),
+                   "--verdict", verdict)
+    assert result.returncode == 0, result.stderr
+
+
+def test_ledger_append_verifies_before_writing(tmp_path, monkeypatch):
+    work, base = _repo(tmp_path, monkeypatch)
+    packet = _emit(work, base, tmp_path)
+    verdict = _write(tmp_path / "verdict.json",
+                     _verdict(packet, head_sha="0" * 40))
+
+    result = _tool("ledger", "append", "--repo", str(work),
+                   "--packet", str(tmp_path / "packet.json"), "--verdict", verdict)
+
+    assert result.returncode != 0
+    assert "head_sha does not match packet" in result.stderr
+    assert not (work / ".git" / "review-ledger.jsonl").exists()
+
+
+def test_hidden_untracked_file_still_makes_the_packet_provisional(tmp_path, monkeypatch):
+    work, _ = _repo(tmp_path, monkeypatch)
+    _gitrepo.git(work, "config", "status.showUntrackedFiles", "no")
+    (work / "eligible.txt").write_text("uncommitted\n", encoding="utf-8")
+    out = tmp_path / "packet.json"
+    result = _tool("emit", "--repo", str(work), "--task-id", TASK, "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    packet = json.loads(out.read_text(encoding="utf-8"))
+
+    assert packet["worktree"] == "provisional"
+    assert packet["worktree_hash"] != "clean"
+    assert packet["changed_files"] == ["eligible.txt"]
+
+
+def test_working_tree_rename_and_modification_paths(tmp_path, monkeypatch):
+    work, _ = _repo(tmp_path, monkeypatch)
+    (work / "old.txt").write_text("x\n", encoding="utf-8")
+    _gitrepo.git(work, "add", "old.txt")
+    _gitrepo.git(work, "commit", "-q", "-m", "old")
+    _gitrepo.git(work, "mv", "old.txt", "new.txt")
+    (work / "a.txt").write_text("three\n", encoding="utf-8")
+
+    out = tmp_path / "packet.json"
+    result = _tool("emit", "--repo", str(work), "--task-id", TASK, "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    packet = json.loads(out.read_text(encoding="utf-8"))
+
+    assert "new.txt" in packet["changed_files"]
+    assert "a.txt" in packet["changed_files"]
+    assert not any(" -> " in path for path in packet["changed_files"])
+
+
+def test_untracked_secret_is_scanned(tmp_path, monkeypatch):
+    work, _ = _repo(tmp_path, monkeypatch)
+    secret = "0123456789" + "abcdef0123"
+    (work / "settings.txt").write_text(f"token = '{secret}'\n", encoding="utf-8")
+
+    result = _tool("emit", "--repo", str(work), "--task-id", TASK,
+                   "--out", str(tmp_path / "packet.json"))
+
+    assert result.returncode != 0
+    assert "possible secrets" in result.stderr
+
+
 def test_worktree_hash_ignores_gitignored_files(tmp_path, monkeypatch):
     _gitrepo.hermetic(monkeypatch)
     work = tmp_path / "work"

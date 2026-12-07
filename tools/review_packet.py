@@ -43,12 +43,15 @@ def die(msg, code=2):
     raise SystemExit(code)
 
 
-def git(repo, args, binary=False):
+def git(repo, args, binary=False, raw=False):
     result = subprocess.run(["git", *args], cwd=repo, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     if result.returncode != 0:
         die(f"git {' '.join(args)}: {result.stderr.decode(errors='replace').strip()}")
-    return result.stdout if binary else result.stdout.decode().strip()
+    if binary:
+        return result.stdout
+    text = result.stdout.decode()
+    return text if raw else text.strip()
 
 
 def git_common_dir(repo):
@@ -84,6 +87,22 @@ def scan_file(path, hits):
         hits.extend(find_secrets(fh.read()))
 
 
+def status_paths(raw):
+    """Paths from `git status --porcelain=v1 -z`, rename new side only."""
+    entries = [entry for entry in raw.split("\0") if entry]
+    paths = []
+    index = 0
+    while index < len(entries):
+        entry = entries[index]
+        paths.append(entry[3:])
+        # A rename or copy entry is followed by the old path as its own entry.
+        if "R" in entry[:2] or "C" in entry[:2]:
+            index += 2
+        else:
+            index += 1
+    return paths
+
+
 def cmd_emit(args):
     repo = os.path.abspath(args.repo)
     if not os.path.isdir(repo):
@@ -94,7 +113,11 @@ def cmd_emit(args):
     head_sha = git(repo, ["rev-parse", "--verify", f"{head_ref}^{{commit}}"])
     head_tree = git(repo, ["rev-parse", f"{head_ref}^{{tree}}"])
     branch = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
-    status = git(repo, ["status", "--porcelain=v1"])
+    untracked_hits = []
+    # --untracked-files=all overrides status.showUntrackedFiles, so a
+    # repository setting cannot hide an untracked file from the freeze.
+    status = git(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                 raw=True)
 
     if args.base:
         base = git(repo, ["rev-parse", "--verify", f"{args.base}^{{commit}}"])
@@ -102,7 +125,7 @@ def cmd_emit(args):
         base_tree = git(repo, ["rev-parse", f"{merge_base}^{{tree}}"])
         diff = git(repo, ["diff", "--binary", "--full-index", merge_base, head_sha],
                    binary=True)
-        names = git(repo, ["diff", "--name-only", "-z", merge_base, head_sha])
+        names = git(repo, ["diff", "--name-only", "-z", merge_base, head_sha], raw=True)
         files = [f for f in names.split("\0") if f]
         # Refs pin the content, but a dirty checkout means the writer may
         # believe uncommitted work is included: treat as provisional.
@@ -112,10 +135,11 @@ def cmd_emit(args):
         merge_base = None
         base_tree = None
         diff = git(repo, ["diff", "--binary", "--full-index", "HEAD"], binary=True)
-        files = [line[3:].strip().strip('"') for line in status.splitlines()] if status else []
+        files = status_paths(status)
         worktree = "clean" if not status else "provisional"
         digest = hashlib.sha256(diff)
-        untracked = git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
+        untracked_hits = []
+        untracked = git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], raw=True)
         for rel in [f for f in untracked.split("\0") if f]:
             full = os.path.join(repo, rel)
             try:
@@ -124,11 +148,15 @@ def cmd_emit(args):
                 die(f"untracked vanished: {rel}: {exc}")
             digest.update(f"{rel}\0{st.st_mode}\0".encode())
             if os.path.islink(full):
+                target = os.readlink(full)
                 digest.update(b"symlink\0")
-                digest.update(os.readlink(full).encode())
+                digest.update(target.encode())
+                untracked_hits.extend(find_secrets(target))
             elif os.path.isfile(full):
                 with open(full, "rb") as fh:
-                    digest.update(fh.read())
+                    content = fh.read()
+                digest.update(content)
+                untracked_hits.extend(find_secrets(content.decode("utf-8", "replace")))
         worktree_hash = digest.hexdigest()[:16] if status else "clean"
 
     sensitive_re = re.compile(args.sensitive_regex or DEFAULT_SENSITIVE)
@@ -139,7 +167,7 @@ def cmd_emit(args):
         with open(args.brief, "rb") as fh:
             brief = {"path": args.brief, "sha256": sha256(fh.read())}
 
-    secret_hits = find_secrets(diff.decode("utf-8", "replace"))
+    secret_hits = find_secrets(diff.decode("utf-8", "replace")) + untracked_hits
     for material in (args.test, args.gate, args.evidence):
         if material:
             scan_file(material, secret_hits)
@@ -191,13 +219,13 @@ def cmd_emit(args):
         sys.stdout.write(out)
 
 
-def cmd_verify(args):
-    packet = load_json(args.packet)
-    verdict = load_json(args.verdict)
-
+def verify_pair(packet, verdict, repo=None, allow_verdict=None):
+    packet = dict(packet)
     stored = packet.pop("packet_hash", None)
     if not stored:
         die("packet has no packet_hash")
+    if packet.get("schema") != "review-packet/2":
+        die(f"unsupported packet schema: {packet.get('schema')}")
     if sha256(canonical(packet)) != stored:
         die("packet_hash does not match packet content (packet was edited)")
 
@@ -206,6 +234,12 @@ def cmd_verify(args):
     missing = [k for k in required if k not in verdict]
     if missing:
         die(f"verdict missing fields: {', '.join(missing)}")
+    if verdict["schema"] != "review-verdict/2":
+        die(f"unsupported verdict schema: {verdict['schema']}")
+    if verdict["task_id"] != packet["task_id"]:
+        die("verdict task_id does not match packet")
+    if verdict["review_kind"] != packet["review_kind"]:
+        die("verdict review_kind does not match packet")
     if verdict["packet_hash"] != stored:
         die("verdict packet_hash does not match packet")
     if verdict["diff_sha256"] != packet["diff_sha256"]:
@@ -218,8 +252,8 @@ def cmd_verify(args):
         die("provisional packet cannot PASS (dirty worktree at emit time)")
 
     allowed = {"PASS", "WARN", "FAIL", "NO_GO", "NO_DATA", "STALE"}
-    if args.allow_verdict:
-        allowed.update(args.allow_verdict.split(","))
+    if allow_verdict:
+        allowed.update(allow_verdict.split(","))
     if verdict["verdict"] not in allowed:
         die(f"verdict '{verdict['verdict']}' not in {sorted(allowed)}")
 
@@ -227,14 +261,23 @@ def cmd_verify(args):
         for key in ("id", "severity", "file", "evidence"):
             if not finding.get(key):
                 die(f"finding[{i}] missing {key}")
+        if finding.get("line") is None and not finding.get("repro"):
+            die(f"finding[{i}] has neither line nor repro")
         if finding["severity"] not in ("high", "medium", "low"):
             die(f"finding[{i}] bad severity: {finding['severity']}")
         if finding.get("status") == "fixed" and not (finding.get("fail_first_commit")
                                                      or finding.get("fixed_evidence")):
             die(f"finding[{i}] status=fixed without fail_first_commit or fixed_evidence")
-        if args.repo and finding.get("fail_first_commit"):
-            git(args.repo, ["cat-file", "-e", f"{finding['fail_first_commit']}^{{commit}}"])
+        if repo and finding.get("fail_first_commit"):
+            git(repo, ["cat-file", "-e", f"{finding['fail_first_commit']}^{{commit}}"])
 
+    return stored
+
+
+def cmd_verify(args):
+    packet = load_json(args.packet)
+    verdict = load_json(args.verdict)
+    stored = verify_pair(packet, verdict, args.repo, args.allow_verdict)
     print(f"OK packet_hash={stored[:16]} verdict={verdict['verdict']} "
           f"findings={len(verdict['findings'])}")
 
@@ -264,6 +307,7 @@ def cmd_ledger(args):
     if args.action == "append":
         packet = load_json(args.packet)
         verdict = load_json(args.verdict)
+        verify_pair(packet, verdict, args.repo)
         entry = ledger_entry(packet, verdict)
         path = os.path.abspath(args.file or default_ledger(args.repo))
         os.makedirs(os.path.dirname(path), exist_ok=True)
