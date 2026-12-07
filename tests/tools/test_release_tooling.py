@@ -60,6 +60,12 @@ def _load_release():
     return mod
 
 
+def _review_entry(verdict, head="abc", project="arduscope",
+                  review_kind="code", model="step-5"):
+    return {"project": project, "review_kind": review_kind,
+            "head_sha": head, "model": model, "verdict": verdict}
+
+
 class TestCommitMsgHook:
 
     def test_accepts_release_commit(self, tmp_path):
@@ -141,8 +147,8 @@ class TestReleasePy:
         monkeypatch.setattr(mod.release_gate, "head_commit", lambda: "abc")
         monkeypatch.setattr(mod.release_gate, "passed", lambda commit: True)
         ledger = tmp_path / "review-ledger.jsonl"
-        ledger.write_text(json.dumps({"head_sha": "abc", "verdict": "PASS"})
-                          + "\n", encoding="utf-8")
+        ledger.write_text(json.dumps(_review_entry("PASS")) + "\n",
+                          encoding="utf-8")
         monkeypatch.setattr(mod, "_review_ledger_path", lambda: str(ledger))
         monkeypatch.setattr(mod, "_current_version", lambda: "0.9.3")
         monkeypatch.setattr(mod, "_clean_dist", lambda: calls.append("dist"))
@@ -195,14 +201,66 @@ class TestReleasePy:
 
     @pytest.mark.parametrize("review, head, message", [
         (False, "abc", "No review ledger"),
-        ("FAIL", "abc", "No PASS review"),
-        (True, "def", "No PASS review"),
+        ("FAIL", "abc", "latest code review"),
+        (True, "def", "No PASS code review"),
     ])
     def test_a_release_needs_a_pass_review_bound_to_head(
             self, tmp_path, monkeypatch, review, head, message):
         """A gate pass is not enough: the ledger must hold a PASS for HEAD."""
         run = _Run(tmp_path, monkeypatch, review=review, review_head=head)
         with pytest.raises(SystemExit, match=message):
+            run("patch", "--yes", terminal=False)
+        assert run.untouched
+
+    def test_an_unreadable_ledger_is_refused(self, tmp_path, monkeypatch):
+        run = _Run(tmp_path, monkeypatch)
+        ledger = tmp_path / "review-ledger.jsonl"
+        ledger.unlink()
+        ledger.mkdir()
+        with pytest.raises(SystemExit, match="Cannot read the review ledger"):
+            run("patch", "--yes", terminal=False)
+        assert run.untouched
+
+    def test_blank_and_malformed_ledger_lines_do_not_hide_a_pass(
+            self, tmp_path, monkeypatch):
+        run = _Run(tmp_path, monkeypatch)
+        ledger = tmp_path / "review-ledger.jsonl"
+        ledger.write_text(
+            "\nnot json\n[]\n"
+            + json.dumps(_review_entry("PASS")) + "\n",
+            encoding="utf-8")
+        run("patch", "--yes", terminal=False)
+        assert not run.untouched
+
+    def test_a_later_fail_revokes_an_earlier_pass(self, tmp_path, monkeypatch):
+        run = _Run(tmp_path, monkeypatch)
+        ledger = tmp_path / "review-ledger.jsonl"
+        ledger.write_text(
+            json.dumps(_review_entry("PASS")) + "\n"
+            + json.dumps(_review_entry("FAIL")) + "\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match="latest code review"):
+            run("patch", "--yes", terminal=False)
+        assert run.untouched
+
+    def test_a_later_pass_after_a_fail_is_accepted(self, tmp_path, monkeypatch):
+        run = _Run(tmp_path, monkeypatch)
+        ledger = tmp_path / "review-ledger.jsonl"
+        ledger.write_text(
+            json.dumps(_review_entry("FAIL")) + "\n"
+            + json.dumps(_review_entry("PASS")) + "\n", encoding="utf-8")
+        run("patch", "--yes", terminal=False)
+        assert not run.untouched
+
+    @pytest.mark.parametrize("entry", [
+        _review_entry("PASS", review_kind="evidence"),
+        _review_entry("PASS", project="msc"),
+    ])
+    def test_only_an_arduscope_code_pass_counts(
+            self, tmp_path, monkeypatch, entry):
+        run = _Run(tmp_path, monkeypatch, review=False)
+        ledger = tmp_path / "review-ledger.jsonl"
+        ledger.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match="No PASS code review"):
             run("patch", "--yes", terminal=False)
         assert run.untouched
 
@@ -307,8 +365,8 @@ class _Run:
         if review:
             verdict = "PASS" if review is True else review
             ledger.write_text(
-                json.dumps({"head_sha": review_head, "verdict": verdict})
-                + "\n", encoding="utf-8")
+                json.dumps(_review_entry(verdict, head=review_head)) + "\n",
+                encoding="utf-8")
         monkeypatch.setattr(self.mod, "_review_ledger_path", lambda: str(ledger))
         monkeypatch.setattr(self.mod.subprocess, "run",
                             _Git(self.trace, **{**LEVEL, **answers}))
@@ -825,7 +883,7 @@ class TestAgainstOrigin:
 def _write_review_pass(work):
     head = gitrepo.git(work, "rev-parse", "HEAD")
     ledger = work / ".git" / "review-ledger.jsonl"
-    ledger.write_text(json.dumps({"head_sha": head, "verdict": "PASS"}) + "\n",
+    ledger.write_text(json.dumps(_review_entry("PASS", head=head)) + "\n",
                       encoding="utf-8")
 
 

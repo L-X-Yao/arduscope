@@ -348,7 +348,7 @@ def _require_review_pass() -> None:
         raise Refused(
             f"No review ledger at {path}. Emit a review packet, have it "
             f"reviewed, and append the verdict to the ledger first.")
-    passed = False
+    latest = {}
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             for line in fh:
@@ -359,17 +359,29 @@ def _require_review_pass() -> None:
                     entry = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if (isinstance(entry, dict)
-                        and entry.get("head_sha") == commit
-                        and entry.get("verdict") == "PASS"):
-                    passed = True
-                    break
+                if not isinstance(entry, dict):
+                    continue
+                if (entry.get("project") != "arduscope"
+                        or entry.get("review_kind") != "code"
+                        or entry.get("head_sha") != commit):
+                    continue
+                # The ledger is append-only: the last verdict per reviewer
+                # is that reviewer's current one.
+                latest[entry.get("model") or ""] = entry.get("verdict")
     except OSError as exc:
         raise Refused(f"Cannot read the review ledger {path}: {exc}") from None
-    if not passed:
+    if not latest:
         raise Refused(
-            f"No PASS review for {commit[:10]}. Emit a review packet, have "
-            f"it reviewed, and append the verdict to the ledger first.")
+            f"No PASS code review for {commit[:10]}. Emit a review packet, "
+            f"have it reviewed, and append the verdict to the ledger first.")
+    not_pass = {model: verdict for model, verdict in latest.items()
+                if verdict != "PASS"}
+    if not_pass:
+        named = ", ".join(f"{model or 'unknown'}={verdict}"
+                          for model, verdict in sorted(not_pass.items()))
+        raise Refused(
+            f"The latest code review for {commit[:10]} is not PASS ({named}). "
+            f"Resolve it and append a new verdict first.")
 
 
 def _require_notes() -> None:
