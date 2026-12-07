@@ -214,7 +214,24 @@ def test_finding_requires_line_or_repro(tmp_path, monkeypatch):
     result = _tool("verify", "--packet", str(tmp_path / "packet.json"),
                    "--verdict", verdict)
     assert result.returncode != 0
-    assert "neither line nor repro" in result.stderr
+    assert "needs a positive line or a non-empty repro" in result.stderr
+
+    finding["line"] = ""
+    verdict = _write(tmp_path / "verdict.json",
+                     _verdict(packet, findings=[finding]))
+    result = _tool("verify", "--packet", str(tmp_path / "packet.json"),
+                   "--verdict", verdict)
+    assert result.returncode != 0
+    assert "needs a positive line or a non-empty repro" in result.stderr
+
+    finding.pop("line")
+    finding["repro"] = "   "
+    verdict = _write(tmp_path / "verdict.json",
+                     _verdict(packet, findings=[finding]))
+    result = _tool("verify", "--packet", str(tmp_path / "packet.json"),
+                   "--verdict", verdict)
+    assert result.returncode != 0
+    assert "needs a positive line or a non-empty repro" in result.stderr
 
     finding["repro"] = "run the tool on a two-commit repository"
     verdict = _write(tmp_path / "verdict.json",

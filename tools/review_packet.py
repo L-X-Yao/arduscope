@@ -261,8 +261,12 @@ def verify_pair(packet, verdict, repo=None, allow_verdict=None):
         for key in ("id", "severity", "file", "evidence"):
             if not finding.get(key):
                 die(f"finding[{i}] missing {key}")
-        if finding.get("line") is None and not finding.get("repro"):
-            die(f"finding[{i}] has neither line nor repro")
+        line = finding.get("line")
+        repro = finding.get("repro")
+        has_line = isinstance(line, int) and not isinstance(line, bool) and line > 0
+        has_repro = isinstance(repro, str) and bool(repro.strip())
+        if not has_line and not has_repro:
+            die(f"finding[{i}] needs a positive line or a non-empty repro")
         if finding["severity"] not in ("high", "medium", "low"):
             die(f"finding[{i}] bad severity: {finding['severity']}")
         if finding.get("status") == "fixed" and not (finding.get("fail_first_commit")
