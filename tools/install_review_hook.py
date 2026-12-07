@@ -47,11 +47,10 @@ def hook_path(repo):
 
 def is_ours(path):
     try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
+        with open(path, encoding="utf-8", newline="") as fh:
+            return fh.read() == SHIM
     except OSError:
         return False
-    return len(lines) >= 2 and lines[0] == "#!/bin/sh" and lines[1] == HEADER
 
 
 def install(repo, force):

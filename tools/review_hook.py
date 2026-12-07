@@ -47,6 +47,8 @@ def read_refs(stream):
             continue
         if not SHA.fullmatch(local_sha) or not SHA.fullmatch(remote_sha):
             continue
+        if len(local_sha) != len(remote_sha):
+            continue
         if set(local_sha) <= {"0"}:
             continue
         refs.append({"local_ref": local_ref, "local_sha": local_sha,
@@ -58,7 +60,7 @@ def ledger_entries(path):
     if not os.path.exists(path):
         return []
     entries = []
-    with open(path, encoding="utf-8") as fh:
+    with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.strip()
             if not line:

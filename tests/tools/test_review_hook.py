@@ -53,7 +53,8 @@ def test_read_refs_skips_deletes_and_bad_lines():
         "not a ref line\n"
         f"garbage {sha_b} refs/heads/main {'e' * 40}\n"
         f"refs/heads/main {'1' * 41} refs/heads/main {'f' * 40}\n"
-        f"refs/heads/main {'6' * 40} refs/heads/main garbage\n")
+        f"refs/heads/main {'6' * 40} refs/heads/main garbage\n"
+        f"refs/heads/main {'7' * 40} refs/heads/main {'8' * 64}\n")
 
     refs = review_hook.read_refs(lines)
 
@@ -135,6 +136,38 @@ def test_marker_text_alone_is_not_ours(tmp_path, monkeypatch):
 
     assert result.returncode != 0
     assert "use --force" in result.stderr
+
+
+def test_exact_header_with_foreign_body_is_not_ours(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    hook = os.path.join(work, ".git", "hooks", "pre-push")
+    os.makedirs(os.path.dirname(hook), exist_ok=True)
+    with open(hook, "w", encoding="utf-8") as fh:
+        fh.write(install_review_hook.SHIM + "exit 1\n")
+
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+
+    assert result.returncode != 0
+    assert "use --force" in result.stderr
+
+
+def test_invalid_utf8_ledger_still_records(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    passed_sha = "a" * 40
+    ledger = os.path.join(work, ".git", "review-ledger.jsonl")
+    with open(ledger, "wb") as fh:
+        fh.write(b"\xff\xfe not utf-8\n")
+        fh.write(json.dumps({"head_sha": passed_sha,
+                             "verdict": "PASS"}).encode() + b"\n")
+    stdin = f"refs/heads/main {passed_sha} refs/heads/main {'c' * 40}\n"
+
+    result = subprocess.run([sys.executable, str(HOOK), "origin", "url"],
+                            cwd=work, input=stdin, capture_output=True, text=True)
+
+    assert result.returncode == 0
+    record_path = os.path.join(work, ".git", "review-hook-dryrun.jsonl")
+    records = [json.loads(line) for line in open(record_path, encoding="utf-8")]
+    assert [record["result"] for record in records] == ["pass"]
 
 
 def test_shim_never_blocks_on_tool_failure(tmp_path, monkeypatch):
