@@ -12,12 +12,16 @@ import subprocess
 import sys
 
 MARKER = "arduscope-review-hook"
+HEADER = f"# {MARKER}: installed by tools/install_review_hook.py"
 SHIM = f"""#!/bin/sh
-# {MARKER}: installed by tools/install_review_hook.py; remove with uninstall.
+{HEADER}
+# Remove with: python3 tools/install_review_hook.py uninstall
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 tool="$root/tools/review_hook.py"
 [ -f "$tool" ] || exit 0
-exec python3 "$tool" "$@"
+command -v python3 >/dev/null 2>&1 || exit 0
+python3 "$tool" "$@" || echo "{MARKER}: dry-run check failed; push continues" >&2
+exit 0
 """
 
 
@@ -44,9 +48,10 @@ def hook_path(repo):
 def is_ours(path):
     try:
         with open(path, encoding="utf-8") as fh:
-            return MARKER in fh.read()
+            lines = fh.read().splitlines()
     except OSError:
         return False
+    return len(lines) >= 2 and lines[0] == "#!/bin/sh" and lines[1] == HEADER
 
 
 def install(repo, force):

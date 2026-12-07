@@ -50,7 +50,10 @@ def test_read_refs_skips_deletes_and_bad_lines():
     lines = io.StringIO(
         f"refs/heads/main {sha_a} refs/heads/main {'c' * 40}\n"
         f"(delete) {'0' * 40} refs/heads/old {'d' * 40}\n"
-        "not a ref line\n")
+        "not a ref line\n"
+        f"garbage {sha_b} refs/heads/main {'e' * 40}\n"
+        f"refs/heads/main {'1' * 41} refs/heads/main {'f' * 40}\n"
+        f"refs/heads/main {'6' * 40} refs/heads/main garbage\n")
 
     refs = review_hook.read_refs(lines)
 
@@ -72,6 +75,7 @@ def test_hook_records_dry_run_and_always_succeeds(tmp_path, monkeypatch):
     passed_sha, other_sha = "a" * 40, "b" * 40
     ledger = os.path.join(work, ".git", "review-ledger.jsonl")
     with open(ledger, "w", encoding="utf-8") as fh:
+        fh.write("[]\n")
         fh.write(json.dumps({"head_sha": passed_sha, "verdict": "PASS"}) + "\n")
     stdin = (f"refs/heads/main {passed_sha} refs/heads/main {'c' * 40}\n"
              f"refs/heads/main {other_sha} refs/heads/main {'d' * 40}\n")
@@ -118,6 +122,36 @@ def test_install_uninstall_round_trip(tmp_path, monkeypatch):
     assert result.returncode == 0, result.stderr
     assert "exit 0" in open(hook, encoding="utf-8").read()
     assert not os.path.exists(backup)
+
+
+def test_marker_text_alone_is_not_ours(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    hook = os.path.join(work, ".git", "hooks", "pre-push")
+    os.makedirs(os.path.dirname(hook), exist_ok=True)
+    with open(hook, "w", encoding="utf-8") as fh:
+        fh.write(f"#!/bin/sh\n# {install_review_hook.MARKER}: another hook\n")
+
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+
+    assert result.returncode != 0
+    assert "use --force" in result.stderr
+
+
+def test_shim_never_blocks_on_tool_failure(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    tools = os.path.join(work, "tools")
+    os.makedirs(tools, exist_ok=True)
+    with open(os.path.join(tools, "review_hook.py"), "w", encoding="utf-8") as fh:
+        fh.write("raise SystemExit(1)\n")
+
+    result = subprocess.run(["sh", os.path.join(work, ".git", "hooks", "pre-push"),
+                             "origin", "url"], cwd=work, input="",
+                            capture_output=True, text=True)
+
+    assert result.returncode == 0
+    assert "dry-run check failed" in result.stderr
 
 
 def test_uninstall_leaves_a_foreign_hook(tmp_path, monkeypatch):

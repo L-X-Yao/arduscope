@@ -14,6 +14,7 @@ import sys
 from datetime import datetime, timezone
 
 MARKER = "arduscope-review-hook"
+SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 def git(args):
@@ -40,9 +41,11 @@ def read_refs(stream):
         if len(parts) != 4:
             continue
         local_ref, local_sha, remote_ref, remote_sha = parts
+        if not local_ref.startswith("refs/") and local_ref != "(delete)":
+            continue
         if not remote_ref.startswith("refs/"):
             continue
-        if not re.fullmatch(r"[0-9a-f]{40,64}", local_sha):
+        if not SHA.fullmatch(local_sha) or not SHA.fullmatch(remote_sha):
             continue
         if set(local_sha) <= {"0"}:
             continue
@@ -61,15 +64,17 @@ def ledger_entries(path):
             if not line:
                 continue
             try:
-                entries.append(json.loads(line))
+                value = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if isinstance(value, dict):
+                entries.append(value)
     return entries
 
 
 def find_pass(entries, sha):
-    return any(entry.get("head_sha") == sha and entry.get("verdict") == "PASS"
-               for entry in entries)
+    return any(isinstance(entry, dict) and entry.get("head_sha") == sha
+               and entry.get("verdict") == "PASS" for entry in entries)
 
 
 def append_record(path, record):
