@@ -21,7 +21,10 @@ from datetime import datetime, timezone
 MARKER = "arduscope-review-hook"
 MODE_FILE = "review-hook-mode"
 MODES = ("dry-run", "block")
-RELEASE_SUBJECT = re.compile(r"^chore: release v[0-9]+\.[0-9]+\.[0-9]+$")
+RELEASE_SUBJECT = re.compile(r"^chore: release v([0-9]+\.[0-9]+\.[0-9]+)$")
+RELEASE_FILES = {"CHANGELOG.md", "src/arduscope/__init__.py"}
+VERSION_FILE = "src/arduscope/__init__.py"
+VERSION_RE = re.compile(r"^__version__\s*=\s*[\"']([^\"']+)[\"']\s*$", re.M)
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
@@ -67,8 +70,9 @@ def read_refs(stream):
 
 
 def ledger_entries(path):
+    """The entries read, and whether the whole ledger was read."""
     if not os.path.exists(path):
-        return []
+        return [], True
     entries = []
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -83,8 +87,8 @@ def ledger_entries(path):
                 if isinstance(value, dict):
                     entries.append(value)
     except OSError:
-        return entries
-    return entries
+        return entries, False
+    return entries, True
 
 
 def read_mode(common):
@@ -116,15 +120,47 @@ def complete_pass(entries, sha):
     return bool(latest) and all(verdict == "PASS" for verdict in latest.values())
 
 
+def _version_at(rev):
+    text = git(["show", f"{rev}:{VERSION_FILE}"])
+    if not text:
+        return None, None
+    match = VERSION_RE.search(text)
+    if not match:
+        return None, None
+    return match.group(1), VERSION_RE.sub('__version__ = "X"', text, count=1)
+
+
 def release_parent(sha):
+    """The parent of a release.py commit, or None when sha is not one.
+
+    The subject alone is not enough: the commit must touch exactly the two
+    files release.py writes, and its version file may differ from the
+    parent's only in the version literal, which must match the subject.
+    """
     subject = git(["log", "-1", "--format=%s", sha])
-    if not subject or not RELEASE_SUBJECT.match(subject.strip()):
+    if not subject:
         return None
+    match = RELEASE_SUBJECT.match(subject.strip())
+    if not match:
+        return None
+    version = match.group(1)
     line = git(["rev-list", "--parents", "-n", "1", sha])
     if not line:
         return None
     parts = line.split()
-    return parts[1] if len(parts) > 1 else None
+    if len(parts) < 2:
+        return None
+    parent = parts[1]
+    files = git(["diff", "--name-only", "--no-renames", parent, sha])
+    if not files or set(files.splitlines()) != RELEASE_FILES:
+        return None
+    new_version, new_norm = _version_at(sha)
+    old_version, old_norm = _version_at(parent)
+    if new_version != version or old_version is None or new_version == old_version:
+        return None
+    if new_norm != old_norm:
+        return None
+    return parent
 
 
 def check_ref(entries, sha):
@@ -153,26 +189,35 @@ def main(argv):
     remote = argv[1] if len(argv) > 1 else "?"
     common = git_common_dir()
     if common is None:
-        return 0
+        return 1
     mode = read_mode(common)
     ledger = os.path.join(common, "review-ledger.jsonl")
     record_path = os.path.join(common, "review-hook-dryrun.jsonl")
-    entries = ledger_entries(ledger)
+    entries, ledger_ok = ledger_entries(ledger)
     denied = False
     for ref in read_refs(sys.stdin):
-        result, detail = check_ref(entries, ref["local_sha"])
+        if ledger_ok:
+            result, detail = check_ref(entries, ref["local_sha"])
+        else:
+            result, detail = "ledger_error", {}
         append_record(record_path, {
             "mode": mode,
             "checked_at": datetime.now(timezone.utc).isoformat(),
             "remote": remote,
             **ref,
             **detail,
+            "ledger_ok": ledger_ok,
             "result": result,
         })
         if result == "no_pass":
             denied = mode == "block"
             tail = "push blocked" if denied else "dry-run, push continues"
             print(f"{MARKER}: no complete PASS for {ref['local_sha'][:12]} "
+                  f"({ref['remote_ref']}); {tail}", file=sys.stderr)
+        elif result == "ledger_error":
+            denied = mode == "block"
+            tail = "push blocked" if denied else "dry-run, push continues"
+            print(f"{MARKER}: ledger unreadable for {ref['local_sha'][:12]} "
                   f"({ref['remote_ref']}); {tail}", file=sys.stderr)
         else:
             note = (f" (release commit, parent {detail['parent'][:12]})"

@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -86,6 +87,31 @@ def _run_hook(work, sha):
     stdin = f"refs/heads/main {sha} refs/heads/main {'c' * 40}\n"
     return subprocess.run([sys.executable, str(HOOK), "origin", "url"],
                           cwd=work, input=stdin, capture_output=True, text=True)
+
+
+def _release_commit(work, old="0.0.1", new="0.0.2", extra=None):
+    src = os.path.join(work, "src", "arduscope")
+    os.makedirs(src, exist_ok=True)
+    version = os.path.join(src, "__init__.py")
+    changelog = os.path.join(work, "CHANGELOG.md")
+    with open(version, "w", encoding="utf-8") as fh:
+        fh.write(f'__version__ = "{old}"\n')
+    with open(changelog, "w", encoding="utf-8") as fh:
+        fh.write("# Changelog\n\n## [Unreleased]\n")
+    _gitrepo.git(work, "add", "src", "CHANGELOG.md")
+    _gitrepo.git(work, "commit", "-q", "-m", "release shape")
+    parent = _gitrepo.git(work, "rev-parse", "HEAD")
+    with open(version, "w", encoding="utf-8") as fh:
+        fh.write(f'__version__ = "{new}"\n')
+    with open(changelog, "w", encoding="utf-8") as fh:
+        fh.write(f"# Changelog\n\n## [{new}] - 2026-12-08\n")
+    _gitrepo.git(work, "add", "src", "CHANGELOG.md")
+    if extra:
+        with open(os.path.join(work, extra), "w", encoding="utf-8") as fh:
+            fh.write("unreviewed\n")
+        _gitrepo.git(work, "add", extra)
+    _gitrepo.git(work, "commit", "-q", "-m", f"chore: release v{new}")
+    return parent, _gitrepo.git(work, "rev-parse", "HEAD")
 
 
 def test_complete_pass_requires_every_latest_verdict():
@@ -246,7 +272,7 @@ def test_unreadable_ledger_still_records(tmp_path, monkeypatch):
     assert result.returncode == 0
     record_path = os.path.join(work, ".git", "review-hook-dryrun.jsonl")
     records = [json.loads(line) for line in open(record_path, encoding="utf-8")]
-    assert [record["result"] for record in records] == ["no_pass"]
+    assert [record["result"] for record in records] == ["ledger_error"]
 
 
 def test_shim_never_blocks_on_tool_failure(tmp_path, monkeypatch):
@@ -307,10 +333,8 @@ def test_block_mode_refuses_a_latest_fail(tmp_path, monkeypatch):
 
 def test_release_commit_is_exempt_when_its_parent_passes(tmp_path, monkeypatch):
     work = _repo(tmp_path, monkeypatch)
-    parent = _gitrepo.git(work, "rev-parse", "HEAD")
+    parent, sha = _release_commit(work)
     _write_ledger(work, [_entry(parent, "PASS")])
-    _gitrepo.git(work, "commit", "--allow-empty", "-m", "chore: release v0.1.0")
-    sha = _gitrepo.git(work, "rev-parse", "HEAD")
     _set_mode(work, "block")
 
     result = _run_hook(work, sha)
@@ -325,14 +349,87 @@ def test_release_commit_is_exempt_when_its_parent_passes(tmp_path, monkeypatch):
 
 def test_release_commit_without_parent_pass_is_blocked(tmp_path, monkeypatch):
     work = _repo(tmp_path, monkeypatch)
-    _gitrepo.git(work, "commit", "--allow-empty", "-m", "chore: release v0.1.0")
-    sha = _gitrepo.git(work, "rev-parse", "HEAD")
+    _, sha = _release_commit(work)
     _set_mode(work, "block")
 
     result = _run_hook(work, sha)
 
     assert result.returncode == 1
     assert "push blocked" in result.stderr
+
+
+def test_release_subject_with_an_unreviewed_file_is_blocked(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    parent, sha = _release_commit(work, extra="extra.py")
+    _write_ledger(work, [_entry(parent, "PASS")])
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 1
+    assert "push blocked" in result.stderr
+
+
+def test_block_mode_refuses_an_unreadable_ledger(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    os.makedirs(os.path.join(work, ".git", "review-ledger.jsonl"))
+    _set_mode(work, "block")
+
+    result = _run_hook(work, "a" * 40)
+
+    assert result.returncode == 1
+    assert "ledger unreadable" in result.stderr
+
+
+def test_partial_ledger_read_is_not_a_complete_read(tmp_path, monkeypatch):
+    path = tmp_path / "review-ledger.jsonl"
+    path.write_text("x\n", encoding="utf-8")
+
+    class Fails:
+        first = True
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if self.first:
+                self.first = False
+                return json.dumps(_entry("a" * 40, "PASS")) + "\n"
+            raise OSError("read failed")
+
+    monkeypatch.setattr("builtins.open", lambda *args, **kwargs: Fails())
+    entries, ok = review_hook.ledger_entries(str(path))
+
+    assert len(entries) == 1
+    assert ok is False
+
+
+def test_shim_blocks_when_the_common_dir_is_unavailable(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    shutil.copy(os.path.join(work, ".git", "hooks", "pre-push"),
+                elsewhere / "pre-push")
+
+    result = subprocess.run(["sh", str(elsewhere / "pre-push"), "origin", "url"],
+                            cwd=elsewhere, input="", capture_output=True, text=True)
+
+    assert result.returncode == 1
+    assert "cannot locate the git common dir" in result.stderr
+
+
+def test_main_blocks_when_the_common_dir_is_unknown(monkeypatch):
+    monkeypatch.setattr(review_hook, "git_common_dir", lambda: None)
+
+    assert review_hook.main(["hook"]) == 1
 
 
 def test_installer_writes_and_removes_the_mode(tmp_path, monkeypatch):
