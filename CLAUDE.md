@@ -34,8 +34,9 @@ Hard rules for every session in this repository; the details are in
   to `<git-common-dir>/review-ledger.jsonl` (0600, not committed). The
   format is the cross-project `review-packet-spec.md` v0.2 at
   `~/.local/share/ai-eval/`. A PASS is not a merge or release permission.
-  A pre-push dry-run hook (`tools/install_review_hook.py install`) records
-  whether the pushed head has a PASS entry and never blocks a push.
+  A pre-push hook (`tools/install_review_hook.py install`) records whether
+  the pushed head has a complete PASS; `install --mode block` refuses a push
+  without one and exempts a release commit whose parent holds it.
 
 ## Project structure
 

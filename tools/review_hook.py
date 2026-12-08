@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""pre-push dry-run check against the review ledger.
+"""pre-push check against the review ledger.
 
 Git calls a pre-push hook with the remote name and URL, and one line per ref
 on stdin: `<local ref> <local sha> <remote ref> <remote sha>`. This hook
-records whether the pushed head has a PASS verdict in the ledger. It is
-dry-run only: it warns and returns 0, so it cannot block a push.
+records whether the pushed head has a complete PASS in the ledger.
+
+The mode comes from `<git-common-dir>/review-hook-mode`: `dry-run` (the
+default when the file is absent) warns and returns 0; `block` refuses a push
+without a complete PASS. A `chore: release vX.Y.Z` commit is exempt when its
+parent holds the complete PASS, because release.py creates that commit after
+the reviewed head.
 """
 import json
 import os
@@ -14,6 +19,9 @@ import sys
 from datetime import datetime, timezone
 
 MARKER = "arduscope-review-hook"
+MODE_FILE = "review-hook-mode"
+MODES = ("dry-run", "block")
+RELEASE_SUBJECT = re.compile(r"^chore: release v[0-9]+\.[0-9]+\.[0-9]+$")
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
@@ -79,9 +87,53 @@ def ledger_entries(path):
     return entries
 
 
-def find_pass(entries, sha):
-    return any(isinstance(entry, dict) and entry.get("head_sha") == sha
-               and entry.get("verdict") == "PASS" for entry in entries)
+def read_mode(common):
+    path = os.path.join(common, MODE_FILE)
+    if not os.path.exists(path):
+        return "dry-run"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            mode = fh.read().strip()
+    except OSError:
+        return "block"
+    return mode if mode in MODES else "block"
+
+
+def complete_pass(entries, sha):
+    """Whether every reviewer's latest ArduScope code verdict for sha is PASS."""
+    latest = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        if (entry.get("project") != "arduscope"
+                or entry.get("review_kind") != "code"
+                or entry.get("head_sha") != sha):
+            continue
+        model = entry.get("model")
+        if not isinstance(model, str) or not model.strip():
+            continue
+        latest[model.strip()] = entry.get("verdict")
+    return bool(latest) and all(verdict == "PASS" for verdict in latest.values())
+
+
+def release_parent(sha):
+    subject = git(["log", "-1", "--format=%s", sha])
+    if not subject or not RELEASE_SUBJECT.match(subject.strip()):
+        return None
+    line = git(["rev-list", "--parents", "-n", "1", sha])
+    if not line:
+        return None
+    parts = line.split()
+    return parts[1] if len(parts) > 1 else None
+
+
+def check_ref(entries, sha):
+    if complete_pass(entries, sha):
+        return "pass", {}
+    parent = release_parent(sha)
+    if parent and complete_pass(entries, parent):
+        return "pass_release_exemption", {"parent": parent}
+    return "no_pass", {}
 
 
 def append_record(path, record):
@@ -102,27 +154,40 @@ def main(argv):
     common = git_common_dir()
     if common is None:
         return 0
+    mode = read_mode(common)
     ledger = os.path.join(common, "review-ledger.jsonl")
     record_path = os.path.join(common, "review-hook-dryrun.jsonl")
     entries = ledger_entries(ledger)
+    denied = False
     for ref in read_refs(sys.stdin):
-        passed = find_pass(entries, ref["local_sha"])
+        result, detail = check_ref(entries, ref["local_sha"])
         append_record(record_path, {
-            "mode": "dry-run",
+            "mode": mode,
             "checked_at": datetime.now(timezone.utc).isoformat(),
             "remote": remote,
             **ref,
-            "result": "pass" if passed else "no_pass",
+            **detail,
+            "result": result,
         })
-        verdict = "PASS" if passed else "no PASS"
-        print(f"{MARKER}: {verdict} ledger entry for {ref['local_sha'][:12]} "
-              f"({ref['remote_ref']}); dry-run, push continues", file=sys.stderr)
-    return 0
+        if result == "no_pass":
+            denied = mode == "block"
+            tail = "push blocked" if denied else "dry-run, push continues"
+            print(f"{MARKER}: no complete PASS for {ref['local_sha'][:12]} "
+                  f"({ref['remote_ref']}); {tail}", file=sys.stderr)
+        else:
+            note = (f" (release commit, parent {detail['parent'][:12]})"
+                    if result == "pass_release_exemption" else "")
+            print(f"{MARKER}: PASS for {ref['local_sha'][:12]} "
+                  f"({ref['remote_ref']}){note}; mode {mode}", file=sys.stderr)
+    return 1 if denied else 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv))
-    except Exception as exc:  # dry-run: a hook failure must not block a push
-        print(f"{MARKER}: dry-run check failed: {exc}; push continues", file=sys.stderr)
-        sys.exit(0)
+    except Exception as exc:
+        common = git_common_dir()
+        mode = read_mode(common) if common else "dry-run"
+        tail = "push blocked" if mode == "block" else "dry-run, push continues"
+        print(f"{MARKER}: check failed: {exc}; {tail}", file=sys.stderr)
+        sys.exit(1 if mode == "block" else 0)

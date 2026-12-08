@@ -37,10 +37,15 @@ gate and the maintainer's authorization still apply, and releases are asked
 for item by item.
 
 The integrator may install a pre-push check with
-`python3 tools/install_review_hook.py install`. It looks for a PASS entry
-bound to the pushed head and writes a dry-run record under the git common
-dir; it never blocks a push. `uninstall` removes it and restores any hook it
-replaced.
+`python3 tools/install_review_hook.py install`. It records under the git
+common dir whether the pushed head has a complete PASS: an ArduScope code
+review, every reviewer's latest verdict PASS, and a non-empty string model.
+The default mode is `dry-run`; `install --mode block` refuses a push without
+that PASS and fails closed on a check error. A `chore: release vX.Y.Z`
+commit is exempt when its parent holds the PASS, because `release.py` creates
+that commit after the reviewed head. The mode lives in
+`<git-common-dir>/review-hook-mode`. `uninstall` removes the hook and
+restores any hook it replaced.
 
 ## External pull requests
 

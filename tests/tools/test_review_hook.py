@@ -63,13 +63,41 @@ def test_read_refs_skips_deletes_and_bad_lines():
                      "remote_ref": "refs/heads/main", "remote_sha": "c" * 40}]
 
 
-def test_find_pass_binds_head_and_verdict():
-    sha = "a" * 40
-    entries = [{"head_sha": sha, "verdict": "FAIL"},
-               {"head_sha": "b" * 40, "verdict": "PASS"}]
+def _entry(sha, verdict, model="step-5", project="arduscope",
+           review_kind="code"):
+    return {"project": project, "review_kind": review_kind,
+            "head_sha": sha, "model": model, "verdict": verdict}
 
-    assert not review_hook.find_pass(entries, sha)
-    assert review_hook.find_pass(entries, "b" * 40)
+
+def _write_ledger(work, entries):
+    path = os.path.join(work, ".git", "review-ledger.jsonl")
+    with open(path, "w", encoding="utf-8") as fh:
+        for entry in entries:
+            fh.write(json.dumps(entry) + "\n")
+
+
+def _set_mode(work, mode):
+    with open(os.path.join(work, ".git", "review-hook-mode"), "w",
+              encoding="utf-8") as fh:
+        fh.write(mode + "\n")
+
+
+def _run_hook(work, sha):
+    stdin = f"refs/heads/main {sha} refs/heads/main {'c' * 40}\n"
+    return subprocess.run([sys.executable, str(HOOK), "origin", "url"],
+                          cwd=work, input=stdin, capture_output=True, text=True)
+
+
+def test_complete_pass_requires_every_latest_verdict():
+    sha = "a" * 40
+    assert review_hook.complete_pass(
+        [_entry(sha, "PASS"), _entry(sha, "PASS", model="kimi")], sha)
+    assert not review_hook.complete_pass(
+        [_entry(sha, "PASS"), _entry(sha, "FAIL", model="kimi")], sha)
+    assert not review_hook.complete_pass([_entry(sha, "PASS", project="msc")], sha)
+    assert not review_hook.complete_pass(
+        [_entry(sha, "PASS", review_kind="evidence")], sha)
+    assert not review_hook.complete_pass([_entry(sha, "PASS", model="  ")], sha)
 
 
 def test_hook_records_dry_run_and_always_succeeds(tmp_path, monkeypatch):
@@ -78,7 +106,7 @@ def test_hook_records_dry_run_and_always_succeeds(tmp_path, monkeypatch):
     ledger = os.path.join(work, ".git", "review-ledger.jsonl")
     with open(ledger, "w", encoding="utf-8") as fh:
         fh.write("[]\n")
-        fh.write(json.dumps({"head_sha": passed_sha, "verdict": "PASS"}) + "\n")
+        fh.write(json.dumps(_entry(passed_sha, "PASS")) + "\n")
     stdin = (f"refs/heads/main {passed_sha} refs/heads/main {'c' * 40}\n"
              f"refs/heads/main {other_sha} refs/heads/main {'d' * 40}\n")
 
@@ -86,8 +114,8 @@ def test_hook_records_dry_run_and_always_succeeds(tmp_path, monkeypatch):
                             cwd=work, input=stdin, capture_output=True, text=True)
 
     assert result.returncode == 0
-    assert "PASS ledger entry" in result.stderr
-    assert "no PASS ledger entry" in result.stderr
+    assert "PASS for" in result.stderr
+    assert "no complete PASS" in result.stderr
     record_path = os.path.join(work, ".git", "review-hook-dryrun.jsonl")
     if os.name == "posix":
         assert stat.S_IMODE(os.stat(record_path).st_mode) == 0o600
@@ -158,8 +186,7 @@ def test_invalid_utf8_ledger_still_records(tmp_path, monkeypatch):
     ledger = os.path.join(work, ".git", "review-ledger.jsonl")
     with open(ledger, "wb") as fh:
         fh.write(b"\xff\xfe not utf-8\n")
-        fh.write(json.dumps({"head_sha": passed_sha,
-                             "verdict": "PASS"}).encode() + b"\n")
+        fh.write(json.dumps(_entry(passed_sha, "PASS")).encode() + b"\n")
     stdin = f"refs/heads/main {passed_sha} refs/heads/main {'c' * 40}\n"
 
     result = subprocess.run([sys.executable, str(HOOK), "origin", "url"],
@@ -236,7 +263,93 @@ def test_shim_never_blocks_on_tool_failure(tmp_path, monkeypatch):
                             capture_output=True, text=True)
 
     assert result.returncode == 0
-    assert "dry-run check failed" in result.stderr
+    assert "dry-run, push continues" in result.stderr
+
+
+def test_block_mode_refuses_without_complete_pass(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    sha = "a" * 40
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 1
+    assert "push blocked" in result.stderr
+    record_path = os.path.join(work, ".git", "review-hook-dryrun.jsonl")
+    record = json.loads(open(record_path, encoding="utf-8").readline())
+    assert record["mode"] == "block"
+    assert record["result"] == "no_pass"
+
+
+def test_block_mode_allows_a_complete_pass(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    sha = "a" * 40
+    _write_ledger(work, [_entry(sha, "PASS")])
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 0
+    assert "PASS for" in result.stderr
+
+
+def test_block_mode_refuses_a_latest_fail(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    sha = "a" * 40
+    _write_ledger(work, [_entry(sha, "PASS"), _entry(sha, "FAIL")])
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 1
+    assert "push blocked" in result.stderr
+
+
+def test_release_commit_is_exempt_when_its_parent_passes(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    parent = _gitrepo.git(work, "rev-parse", "HEAD")
+    _write_ledger(work, [_entry(parent, "PASS")])
+    _gitrepo.git(work, "commit", "--allow-empty", "-m", "chore: release v0.1.0")
+    sha = _gitrepo.git(work, "rev-parse", "HEAD")
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 0
+    assert "release commit" in result.stderr
+    record_path = os.path.join(work, ".git", "review-hook-dryrun.jsonl")
+    record = json.loads(open(record_path, encoding="utf-8").readline())
+    assert record["result"] == "pass_release_exemption"
+    assert record["parent"] == parent
+
+
+def test_release_commit_without_parent_pass_is_blocked(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    _gitrepo.git(work, "commit", "--allow-empty", "-m", "chore: release v0.1.0")
+    sha = _gitrepo.git(work, "rev-parse", "HEAD")
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 1
+    assert "push blocked" in result.stderr
+
+
+def test_installer_writes_and_removes_the_mode(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    mode_file = os.path.join(work, ".git", "review-hook-mode")
+
+    result = _tool(INSTALLER, "install", "--repo", work, "--mode", "block",
+                   cwd=work)
+    assert result.returncode == 0, result.stderr
+    assert open(mode_file, encoding="utf-8").read().strip() == "block"
+
+    result = _tool(INSTALLER, "status", "--repo", work, cwd=work)
+    assert "mode block" in result.stdout
+
+    result = _tool(INSTALLER, "uninstall", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    assert not os.path.exists(mode_file)
 
 
 def test_uninstall_leaves_a_foreign_hook(tmp_path, monkeypatch):

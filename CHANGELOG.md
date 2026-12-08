@@ -14,9 +14,10 @@ releases are not published.
   records the base and head trees, the full diff hash, the worktree state,
   the brief hash and test and gate evidence, and a verdict is checked
   against it and appended to a private ledger outside the worktree.
-- A pre-push dry-run check records whether a pushed head has a PASS entry
-  in that ledger. `tools/install_review_hook.py` installs, removes or
-  reports it; it never blocks a push.
+- The pre-push check has a `block` mode: `tools/install_review_hook.py
+  install --mode block` refuses a push unless every reviewer's latest
+  ArduScope code verdict for the head is PASS. A release commit whose parent
+  holds that PASS is exempt. The default stays `dry-run`.
 
 ### Changed
 - Python 3.10 is no longer supported. It reached end-of-life on 2026-10-01;
