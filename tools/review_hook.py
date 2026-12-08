@@ -18,26 +18,27 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
+import version_source
+
 MARKER = "arduscope-review-hook"
 MODE_FILE = "review-hook-mode"
 MODES = ("dry-run", "block")
 RELEASE_SUBJECT = re.compile(r"^chore: release v([0-9]+\.[0-9]+\.[0-9]+)$")
 RELEASE_FILES = {"CHANGELOG.md", "src/arduscope/__init__.py"}
 VERSION_FILE = "src/arduscope/__init__.py"
-VERSION_RE = re.compile(r"^__version__\s*=\s*[\"']([^\"']+)[\"']\s*$", re.M)
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
-def git(args):
+def git_or_none(args, binary=False):
     result = subprocess.run(["git", *args], stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     if result.returncode != 0:
         return None
-    return result.stdout.decode().strip()
+    return result.stdout if binary else result.stdout.decode().strip()
 
 
 def git_common_dir():
-    path = git(["rev-parse", "--git-common-dir"])
+    path = git_or_none(["rev-parse", "--git-common-dir"])
     if not path:
         return None
     if not os.path.isabs(path):
@@ -121,13 +122,15 @@ def complete_pass(entries, sha):
 
 
 def _version_at(rev):
-    text = git(["show", f"{rev}:{VERSION_FILE}"])
-    if not text:
+    data = git_or_none(["show", f"{rev}:{VERSION_FILE}"], binary=True)
+    if data is None:
         return None, None
-    match = VERSION_RE.search(text)
-    if not match:
+    try:
+        version = version_source.source_version(
+            data, f"{rev}:{VERSION_FILE}")
+    except version_source.VersionSourceError:
         return None, None
-    return match.group(1), VERSION_RE.sub('__version__ = "X"', text, count=1)
+    return version, data
 
 
 def release_parent(sha):
@@ -137,28 +140,31 @@ def release_parent(sha):
     files release.py writes, and its version file may differ from the
     parent's only in the version literal, which must match the subject.
     """
-    subject = git(["log", "-1", "--format=%s", sha])
+    subject = git_or_none(["log", "-1", "--format=%s", sha])
     if not subject:
         return None
     match = RELEASE_SUBJECT.match(subject.strip())
     if not match:
         return None
     version = match.group(1)
-    line = git(["rev-list", "--parents", "-n", "1", sha])
+    line = git_or_none(["rev-list", "--parents", "-n", "1", sha])
     if not line:
         return None
     parts = line.split()
     if len(parts) < 2:
         return None
     parent = parts[1]
-    files = git(["diff", "--name-only", "--no-renames", parent, sha])
+    files = git_or_none(["diff", "--name-only", "--no-renames", parent, sha])
     if not files or set(files.splitlines()) != RELEASE_FILES:
         return None
-    new_version, new_norm = _version_at(sha)
-    old_version, old_norm = _version_at(parent)
+    new_version, new_bytes = _version_at(sha)
+    old_version, old_bytes = _version_at(parent)
     if new_version != version or old_version is None or new_version == old_version:
         return None
-    if new_norm != old_norm:
+    try:
+        if version_source.replaced(old_bytes, new_version) != new_bytes:
+            return None
+    except version_source.VersionSourceError:
         return None
     return parent
 
@@ -232,7 +238,7 @@ if __name__ == "__main__":
         sys.exit(main(sys.argv))
     except Exception as exc:
         common = git_common_dir()
-        mode = read_mode(common) if common else "dry-run"
+        mode = read_mode(common) if common else "block"
         tail = "push blocked" if mode == "block" else "dry-run, push continues"
         print(f"{MARKER}: check failed: {exc}; {tail}", file=sys.stderr)
         sys.exit(1 if mode == "block" else 0)

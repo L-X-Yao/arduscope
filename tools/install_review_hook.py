@@ -19,22 +19,31 @@ MODES = ("dry-run", "block")
 SHIM = f"""#!/bin/sh
 {HEADER}
 # Remove with: python3 tools/install_review_hook.py uninstall
-common=$(git rev-parse --git-common-dir 2>/dev/null)
+if ! common=$(git rev-parse --git-common-dir 2>/dev/null); then
+    echo "{MARKER}: cannot locate the git common dir; push blocked" >&2
+    exit 1
+fi
 if [ -z "$common" ]; then
     echo "{MARKER}: cannot locate the git common dir; push blocked" >&2
     exit 1
 fi
 mode_file="$common/review-hook-mode"
-if [ -e "$mode_file" ] && [ ! -r "$mode_file" ]; then
-    echo "{MARKER}: cannot read the review hook mode; push blocked" >&2
-    exit 1
+if [ ! -e "$mode_file" ]; then
+    mode=dry-run
+else
+    if [ ! -r "$mode_file" ]; then
+        echo "{MARKER}: cannot read the review hook mode; push blocked" >&2
+        exit 1
+    fi
+    if ! mode=$(cat "$mode_file" 2>/dev/null); then
+        echo "{MARKER}: cannot read the review hook mode; push blocked" >&2
+        exit 1
+    fi
+    case "$mode" in
+        dry-run|block) ;;
+        *) mode=block ;;
+    esac
 fi
-mode=$(cat "$mode_file" 2>/dev/null)
-case "$mode" in
-    dry-run|block) ;;
-    "") mode=dry-run ;;
-    *) mode=block ;;
-esac
 fail() {{ [ "$mode" = "block" ] && exit 1; exit 0; }}
 root=$(git rev-parse --show-toplevel 2>/dev/null) || fail
 tool="$root/tools/review_hook.py"

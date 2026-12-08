@@ -89,20 +89,21 @@ def _run_hook(work, sha):
                           cwd=work, input=stdin, capture_output=True, text=True)
 
 
-def _release_commit(work, old="0.0.1", new="0.0.2", extra=None):
+def _release_commit(work, old="0.0.1", new="0.0.2", extra=None,
+                    comment="", new_prefix=""):
     src = os.path.join(work, "src", "arduscope")
     os.makedirs(src, exist_ok=True)
     version = os.path.join(src, "__init__.py")
     changelog = os.path.join(work, "CHANGELOG.md")
     with open(version, "w", encoding="utf-8") as fh:
-        fh.write(f'__version__ = "{old}"\n')
+        fh.write(f'__version__ = "{old}"{comment}\n')
     with open(changelog, "w", encoding="utf-8") as fh:
         fh.write("# Changelog\n\n## [Unreleased]\n")
     _gitrepo.git(work, "add", "src", "CHANGELOG.md")
     _gitrepo.git(work, "commit", "-q", "-m", "release shape")
     parent = _gitrepo.git(work, "rev-parse", "HEAD")
     with open(version, "w", encoding="utf-8") as fh:
-        fh.write(f'__version__ = "{new}"\n')
+        fh.write(f'{new_prefix}__version__ = "{new}"{comment}\n')
     with open(changelog, "w", encoding="utf-8") as fh:
         fh.write(f"# Changelog\n\n## [{new}] - 2026-12-08\n")
     _gitrepo.git(work, "add", "src", "CHANGELOG.md")
@@ -358,6 +359,59 @@ def test_release_commit_without_parent_pass_is_blocked(tmp_path, monkeypatch):
     assert "push blocked" in result.stderr
 
 
+def test_release_commit_with_a_trailing_comment_is_exempt(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    parent, sha = _release_commit(work, comment="  # keep")
+    _write_ledger(work, [_entry(parent, "PASS")])
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_release_with_an_extra_blank_line_is_blocked(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    parent, sha = _release_commit(work, new_prefix="\n")
+    _write_ledger(work, [_entry(parent, "PASS")])
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 1
+    assert "push blocked" in result.stderr
+
+
+def test_release_decoy_assignment_is_blocked(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    src = os.path.join(work, "src", "arduscope")
+    os.makedirs(src, exist_ok=True)
+    version = os.path.join(src, "__init__.py")
+    changelog = os.path.join(work, "CHANGELOG.md")
+    with open(version, "w", encoding="utf-8") as fh:
+        fh.write('"""Doc."""\n__version__ = "0.0.1"\n')
+    with open(changelog, "w", encoding="utf-8") as fh:
+        fh.write("# Changelog\n\n## [Unreleased]\n")
+    _gitrepo.git(work, "add", "src", "CHANGELOG.md")
+    _gitrepo.git(work, "commit", "-q", "-m", "release shape")
+    parent = _gitrepo.git(work, "rev-parse", "HEAD")
+    with open(version, "w", encoding="utf-8") as fh:
+        fh.write('"""Doc: __version__ = "9.9.9" is old."""\n'
+                 '__version__ = "0.0.1"\n')
+    with open(changelog, "w", encoding="utf-8") as fh:
+        fh.write("# Changelog\n\n## [0.0.2] - 2026-12-08\n")
+    _gitrepo.git(work, "add", "src", "CHANGELOG.md")
+    _gitrepo.git(work, "commit", "-q", "-m", "chore: release v0.0.2")
+    sha = _gitrepo.git(work, "rev-parse", "HEAD")
+    _write_ledger(work, [_entry(parent, "PASS")])
+    _set_mode(work, "block")
+
+    result = _run_hook(work, sha)
+
+    assert result.returncode == 1
+    assert "push blocked" in result.stderr
+
+
 def test_release_subject_with_an_unreviewed_file_is_blocked(tmp_path, monkeypatch):
     work = _repo(tmp_path, monkeypatch)
     parent, sha = _release_commit(work, extra="extra.py")
@@ -408,6 +462,40 @@ def test_partial_ledger_read_is_not_a_complete_read(tmp_path, monkeypatch):
 
     assert len(entries) == 1
     assert ok is False
+
+
+def test_shim_blocks_when_git_itself_fails(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "git"
+    fake.write_text("#!/bin/sh\necho /tmp/not-a-repo\nexit 1\n", encoding="utf-8")
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"]}
+
+    result = subprocess.run(["sh", os.path.join(work, ".git", "hooks", "pre-push"),
+                             "origin", "url"], cwd=work, input="",
+                            capture_output=True, text=True, env=env)
+
+    assert result.returncode == 1
+    assert "cannot locate the git common dir" in result.stderr
+
+
+def test_empty_mode_file_blocks_when_the_tool_is_missing(tmp_path, monkeypatch):
+    work = _repo(tmp_path, monkeypatch)
+    result = _tool(INSTALLER, "install", "--repo", work, cwd=work)
+    assert result.returncode == 0, result.stderr
+    with open(os.path.join(work, ".git", "review-hook-mode"), "w",
+              encoding="utf-8"):
+        pass
+
+    result = subprocess.run(["sh", os.path.join(work, ".git", "hooks", "pre-push"),
+                             "origin", "url"], cwd=work, input="",
+                            capture_output=True, text=True)
+
+    assert result.returncode == 1
 
 
 def test_shim_blocks_when_the_common_dir_is_unavailable(tmp_path, monkeypatch):
