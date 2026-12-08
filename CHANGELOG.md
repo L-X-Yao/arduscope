@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 made in a private repository: their entries are kept here, and their tags and
 releases are not published.
 
-## [Unreleased]
+## [0.17.0] - 2026-12-08
 
 ### Added
 - `tools/review_packet.py` binds a blind review to one diff: a packet
